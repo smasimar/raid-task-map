@@ -608,6 +608,29 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   await sleep(50);
   assert(d.querySelectorAll(".leaflet-marker-pane .player").length === 1, "player marker drawn");
   console.log("player transform:", d.querySelector(".player").style.transform);
+  const trailDots = () => d.querySelectorAll(".leaflet-trail-pane .trail-dot").length;
+  assert(trailDots() === 0, "no trail dot for the first position");
+  w.__es.onmessage({ data: JSON.stringify({ type: "position", x: 140, y: 1, z: -70, rotation: 45, filename: "shot2.png" }) });
+  w.__es.onmessage({ data: JSON.stringify({ type: "position", x: 140, y: 1, z: -70, rotation: 45, filename: "shot3.png" }) });
+  w.__es.onmessage({ data: JSON.stringify({ type: "position", x: 160, y: 1, z: -80, rotation: 45, filename: "shot4.png" }) });
+  await sleep(50);
+  assert(trailDots() === 2, "old positions show as trail dots; the same position twice is one dot");
+  assert(d.querySelectorAll(".leaflet-trail-pane path[stroke-dasharray]").length === 1, "a dotted line joins the positions");
+  assert(w.eval("JSON.parse(localStorage.getItem('tqm.trail')).points.length") === 3, "the trail is saved");
+  d.getElementById("showTrail").click();
+  assert(trailDots() === 0 && d.querySelectorAll(".leaflet-trail-pane path").length === 0 && w.localStorage.getItem("tqm.showTrail") === "false", "the Layers toggle hides the trail");
+  assert(d.querySelectorAll(".leaflet-marker-pane .player").length === 1, "the arrow stays when the trail is off");
+  d.getElementById("showTrail").click();
+  assert(trailDots() === 2, "the toggle shows the trail again");
+  const prevGame = w.eval("JSON.stringify(S.game || null)");
+  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: "r1" } }) });
+  await sleep(20);
+  assert(w.eval("S.trail.points.length") === 3, "positions before the raid id belong to that raid");
+  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: "r2" } }) });
+  await sleep(20);
+  assert(w.eval("S.trail.points.length") === 0 && trailDots() === 0, "a new raid starts a new trail");
+  w.__es.onmessage({ data: JSON.stringify({ type: "game", ...(JSON.parse(prevGame) || { raid: { phase: "idle" } }) }) });
+  await sleep(20);
 
   // switch map to woods: player stays on customs, woods task markers shown
   d.getElementById("mapSelect").value = "woods";

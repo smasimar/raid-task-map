@@ -15,7 +15,8 @@ Use the app at your own risk.
 - **Map tab:** objective zones, task-item locations, extracts and floors for the selected
   map. The mission list shows your ticked tasks for that map.
 - **Position:** press the screenshot key in a raid. A blue arrow shows where you are and
-  which way you look.
+  which way you look. Small blue dots show your earlier positions in the raid, joined by a
+  faint dotted line (Layers → Position trail).
 - **Game logs:** a task you accept is ticked; a task you complete or fail is unticked.
   When a raid loads, the app selects the map and the PMC or Scav extracts and starts a
   raid timer. After a transit it shows the next map and keeps the side (PMC or Scav).

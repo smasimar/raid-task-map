@@ -506,6 +506,7 @@
     <label class="row" title="Exits to another map"><input type="checkbox" id="showTransits" checked> Transits</label>
     <label class="row" title="Doors and car trunks that need a key. Brighter: a ticked task needs the key"><input type="checkbox" id="showLocks"> Locked doors</label>
     <label class="row" title="Places where a battle pass document can spawn (tarkov.dev loot data). Not every place has a document in each raid"><input type="checkbox" id="showDocs"> Battle pass documents</label>
+    <label class="row" title="Your earlier positions in this raid, from your screenshots, joined by a dotted line"><input type="checkbox" id="showTrail"> Position trail</label>
     <label class="row" title="Mission list: a second column on the right (list down the side) or a second row at the bottom (list across the top)"><input type="checkbox" id="splitList" checked> "Any map" tasks apart</label>
     <div class="row">Extracts
       <select id="extractMode">
@@ -548,6 +549,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("tqm." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("tqm." + k, JSON.stringify(v)); } catch {} },
 };
+S.trail = store.get("trail", null) || { raidId: null, points: [] };
 
 function setStatus(text, isErr) { const el = $("status"); el.textContent = text; el.title = text; el.classList.toggle("err", !!isErr); layoutHeader(); }
 // On the Map tab, use two rows when one row has no room: the first row has the tabs and the raid timer,
@@ -1575,6 +1577,9 @@ async function showMap(key) {
   map.attributionControl.addAttribution('Maps: <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a>, <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>');
   L.control.zoom({ position: "bottomright" }).addTo(map);
   S.lmap = map;
+  // the trail of your old positions: above the map images and floor overlays, below the markers
+  map.createPane("trail").style.zIndex = 450;
+  S.trailRenderer = L.svg({ pane: "trail" });
   const bounds = getBounds(mc.bounds);
   map.fitBounds(bounds);
   if ($("app").classList.contains("mini")) setTimeout(fitMap, 50);
@@ -1683,6 +1688,7 @@ async function showFloor(index) {
   $("floorSelect").value = String(index);
   floorButtons();
   drawQuestMarkers();
+  if (S.trail.points.length) drawPlayer(false);   // trail dots on other floors are dimmed
   if (S.floorLayer) { map.removeLayer(S.floorLayer); S.floorLayer = null; }
   if (S.svgEl) S.svgEl.classList.remove("dim-base");
   if (S.layers.base?.setOpacity && !S.svgEl) S.layers.base.setOpacity(1);
@@ -1967,10 +1973,46 @@ function focusPos(p, key) {
   if (m) setTimeout(() => m.openTooltip(), 650);
 }
 
+// The positions from your screenshots in this raid. A transit keeps the raid id, so each map of the raid
+// keeps its own part of the trail. A new raid starts a new trail.
+const TRAIL_MAX = 200;
+function trailAdd(p) {
+  const t = S.trail;
+  const last = t.points.at(-1);
+  if (last && last.mapKey === p.mapKey && Math.hypot(last.x - p.x, last.z - p.z) < 0.5 && Math.abs(last.y - p.y) < 0.5) return;
+  t.points.push({ x: p.x, y: p.y, z: p.z, mapKey: p.mapKey });
+  if (t.points.length > TRAIL_MAX) t.points.splice(0, t.points.length - TRAIL_MAX);
+  store.set("trail", t);
+}
+function trailRaid(raidId) {
+  if (!raidId || raidId === S.trail.raidId) return;
+  // positions taken before the log gave the raid id belong to this raid
+  S.trail = { raidId, points: S.trail.raidId ? [] : S.trail.points };
+  store.set("trail", S.trail);
+}
+function drawTrail(p) {
+  if (!$("showTrail").checked) return;
+  const pts = S.trail.points.filter((q) => q.mapKey === S.current.key);
+  if (p && p.mapKey === S.current.key) {
+    const last = pts.at(-1);
+    if (last && last.x === p.x && last.y === p.y && last.z === p.z) pts.pop();
+  }
+  if (!pts.length) return;
+  const line = pts.map(pos);
+  if (p && p.mapKey === S.current.key) line.push(pos(p));
+  if (line.length > 1) L.polyline(line, { color: "#3fa9ff", weight: 2, opacity: 0.45, dashArray: "1 6", lineCap: "round", interactive: false, pane: "trail", renderer: S.trailRenderer }).addTo(S.layers.player);
+  const pf = S.floorIndex;
+  for (const q of pts) {
+    const other = (S.current.layers || []).length && floorOf(S.current, q) !== pf;
+    L.circleMarker(pos(q), { radius: 3, color: "#fff", weight: 1, fillColor: "#3fa9ff", fillOpacity: other ? 0.35 : 0.9, opacity: other ? 0.35 : 0.9, className: "trail-dot", interactive: false, pane: "trail", renderer: S.trailRenderer }).addTo(S.layers.player);
+  }
+}
+
 function drawPlayer(pan) {
   if (!S.lmap || !S.layers.player) return;
   S.layers.player.clearLayers();
   const p = S.player;
+  drawTrail(p);
   if (!p || p.mapKey !== S.current.key) return;
   let add = S.current.coordinateRotation || 0;
   if (add === 90 || add === 270) add += 180;
@@ -1996,6 +2038,8 @@ function onEvent(ev) {
   if (ev.type !== "position" || !S.current) return;
   // the screenshot has no map name, so it is placed on the map you have selected
   S.player = { ...ev, mapKey: S.current.key };
+  trailRaid(S.game?.raid?.raidId);
+  trailAdd(S.player);
   drawPlayer(true);
   const floor = floorOf(S.current, ev);
   if (floor !== S.floorIndex) showFloor(floor);
@@ -2017,6 +2061,7 @@ async function applyGame(g) {
   S.game = g;
   const wasIdle = (prev?.raid?.phase || "idle") === "idle";
   const idle = (g.raid?.phase || "idle") === "idle";
+  if (g.raid?.raidId !== prev?.raid?.raidId && g.raid?.raidId) { trailRaid(g.raid.raidId); if (S.current) drawPlayer(false); }
   if (g.mode && g.mode !== prev?.mode && S.cfg?.hasToken && !(g.mode in (S.cfg.tokens || {})))
     setStatus(`The game runs in ${MODE_NAMES[g.mode] || g.mode} mode, but there is no TarkovTracker token for that mode. Add one in Settings.`, true);
   if (idle) {
@@ -2683,6 +2728,8 @@ $("showLocks").checked = store.get("showLocks", false);
 $("showLocks").addEventListener("change", () => { store.set("showLocks", $("showLocks").checked); drawLocks(); });
 $("showDocs").checked = store.get("showDocs", false);
 $("showDocs").addEventListener("change", () => { store.set("showDocs", $("showDocs").checked); drawDocs(); });
+$("showTrail").checked = store.get("showTrail", true);
+$("showTrail").addEventListener("change", () => { store.set("showTrail", $("showTrail").checked); drawPlayer(false); });
 $("showTransits").checked = store.get("showTransits", true);
 $("showTransits").addEventListener("change", () => { store.set("showTransits", $("showTransits").checked); if (S.current) drawExtracts(S.current); });
 $("showLandmarks").addEventListener("change", () => { store.set("showLandmarks", $("showLandmarks").checked); showLandmarks(); });

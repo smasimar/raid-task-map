@@ -1,0 +1,73 @@
+/// What the window shows.
+namespace raidmap
+
+priv fn faction_color(faction: str) -> ui.Color {
+    if faction == "pmc" { ui.Color.srgb(80, 200, 120, 1.0) }
+    else if faction == "scav" { ui.Color.srgb(240, 160, 60, 1.0) }
+    else { ui.Color.srgb(90, 170, 250, 1.0) }
+}
+
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let kind: ui.kit.ButtonKind = if on { .Secondary } else { .Ghost }
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, fill: true }, .Dark, move msg)
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ground = v.style(ui.Style { bg: .Some(t.bg) })
+    v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v => side(a, mut v) }
+        mapview.ui.surface(mut v, "map", a.cam, a.screen, a.hand.held, { t => Msg.Touch(t) }) { mut v => marks(a, mut v) }
+    }
+}
+
+priv fn side(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let m = a.atlas[a.at]
+    v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.text("maps", "Maps", muted)
+        for i in 0..a.atlas.len() { choice(mut v, "map$i", title_of(a.atlas[i].key), i == a.at, .Map(i)) }
+        if m.floors.len() > 0 {
+            v.text("floors", "Floors", muted)
+            choice(mut v, "ground", "Ground", a.floor is .None, .Floor(.None))
+            for i in 0..m.floors.len() {
+                choice(mut v, "floor$i", m.floors[i].name, a.floor == .Some(i), .Floor(.Some(i)))
+            }
+        }
+        v.text("layers", "Layers", muted)
+        if !m.svg.is_empty() && !m.tiles.is_empty() {
+            ui.kit.switch(mut v, "photo", "Satellite", a.photo, .Picture(!a.photo), .Dark)
+        }
+        ui.kit.switch(mut v, "extracts", "Extracts", a.show_extracts, .Extracts, .Dark)
+        if a.waiting > 0 { v.text("loading", "Loading ${a.waiting}", muted) }
+        if !a.problem.is_empty() { v.text("problem", a.problem, muted) }
+    }
+}
+
+priv fn marks(a: App, mut v: ui.View<Msg>) {
+    if !a.show_extracts { return }
+    let projection = a.atlas[a.at].projection
+    for i in 0..a.extracts.len() {
+        let e = a.extracts[i]
+        let color = faction_color(e.faction)
+        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(color), border_w: 2.0, border: .Some(ui.Color.srgb(12, 14, 16, 1.0)) })
+        let place = projection.to_flat(e.at)
+        mapview.ui.pin(mut v, "dot$i", a.cam, place, -7.0, -7.0) { mut v =>
+            v.rect("d", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot })
+        }
+        let near = a.cam.zoom - a.cam.min_zoom > 1.6
+        if near || a.picked == .Some(i) {
+            // Text wraps at the edge of the window, so a name that has no room goes to the left.
+            let room = e.name.len().to_f64() * 6.5 + 20.0
+            let dx = if a.cam.to_screen(place).x + room > a.cam.w { -room } else { 10.0 }
+            mapview.ui.pin(mut v, "tag$i", a.cam, place, dx, -10.0) { mut v => label(mut v, e.name, color) }
+        }
+    }
+}
+
+priv fn label(mut v: ui.View<Msg>, name: str, color: ui.Color) {
+    let plate = v.style(ui.Style { bg: .Some(ui.Color.srgb(12, 14, 16, 0.85)), radius: 4.0, pad: ui.Insets.xy(5.0, 2.0) })
+    let ink = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) })
+    v.col("plate", ui.Box { w: .Hug, style: plate }) { mut v => v.text("t", name, ink) }
+}

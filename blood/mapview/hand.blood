@@ -1,0 +1,51 @@
+/// Pointer input for a map: a drag moves the camera, the wheel zooms and a press without a move is
+/// a click.
+namespace mapview
+
+/// One pointer event, in points from the top left of the view.
+@derive(Copy, Eq, Show)
+pub enum Touch {
+    Down { at: Pt }
+    Move { at: Pt }
+    Up { at: Pt }
+    /// The system took the pointer away.
+    Cancel
+    /// `steps` zoom levels, in is positive.
+    Wheel { at: Pt, steps: f64 }
+}
+
+/// A press that moves farther than this is a drag.
+pub const CLICK_REACH: f64 = 4.0
+
+@derive(Copy, Eq, Show)
+pub struct Hand {
+    pub held: bool = false
+    priv last: Pt = Pt { x: 0.0, y: 0.0 }
+    priv start: Pt = Pt { x: 0.0, y: 0.0 }
+    priv moved: bool = false
+}
+
+/// A hand that holds nothing.
+pub fn Hand.new() -> Hand { Hand {} }
+
+/// Applies `t` to the camera. Gives the point of a click, if `t` ends one.
+pub fn Hand.apply(mut h: Hand, mut cam: Camera, t: Touch) -> Option<Pt> {
+    match t {
+        .Down { at } => h = Hand { held: true, last: at, start: at, moved: false }
+        .Move { at } => {
+            if !h.held { return .None }
+            if !h.moved && std.f64.hypot(at.x - h.start.x, at.y - h.start.y) <= CLICK_REACH { return .None }
+            h.moved = true
+            cam.drag(at.x - h.last.x, at.y - h.last.y)
+            h.last = at
+        }
+        .Up { at } => {
+            let click = h.held && !h.moved
+            h = Hand {}
+            if click { return .Some(at) }
+        }
+        .Cancel => h = Hand {}
+        .Wheel { at, steps } => cam.zoom_by(steps, at)
+    }
+    .None
+}

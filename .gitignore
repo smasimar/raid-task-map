@@ -13,3 +13,5 @@ config.test.json.tmp
 cache/
 # local tool settings
 .claude/
+# Blood build store
+.blood/

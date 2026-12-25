@@ -1,0 +1,11 @@
+/// `mapview`: the core of a pan-and-zoom map viewer. It has no window, no network and no files:
+/// it turns a camera and map layers into one RGBA picture, and answers where things are on it.
+Package {
+    name: "mapview"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

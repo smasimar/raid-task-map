@@ -1,0 +1,193 @@
+/// The state of the program and what changes it.
+namespace raidmap
+
+pub enum Msg {
+    Touch(mapview.Touch)
+    Map(u64)
+    Floor(Option<u64>)
+    Picture(bool)
+    Extracts
+}
+
+pub const SIDE: f32 = 220.0
+priv const LOADERS: u64 = 6
+
+pub struct App {
+    atlas: Vec<MapInfo>
+    at: u64 = 0
+    floor: Option<u64> = .None
+    /// Tiles in place of the SVG, for a map that has both.
+    photo: bool = false
+    show_extracts: bool = true
+    extracts: Vec<Extract> = []
+    picked: Option<u64> = .None
+    cam: mapview.Camera
+    hand: mapview.Hand = mapview.Hand.new()
+    screen: mapview.ui.Screen = mapview.ui.Screen {}
+    base_doc: Option<mapview.Vector> = .None
+    floor_doc: Option<mapview.Vector> = .None
+    base_tiles: mapview.TileCache
+    floor_tiles: mapview.TileCache
+    /// Downloads to start.
+    outbox: Vec<Job> = []
+    waiting: u64 = 0
+    /// The picture is older than the state.
+    dirty: bool = true
+    problem: str = ""
+}
+
+pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
+    let cam = mapview.Camera.fit(atlas[0].area, w, h, atlas[0].max_zoom.to_f64() + 1.0)
+    App {
+        atlas: move atlas, cam
+        base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
+    }
+}
+
+/// True when the map draws from tiles.
+pub fn App.uses_tiles(a: App) -> bool {
+    let m = a.atlas[a.at]
+    m.svg.is_empty() || a.photo && !m.tiles.is_empty()
+}
+
+fn App.base_key(a: App) -> str { a.atlas[a.at].key.clone() }
+
+fn App.floor_key(a: App) -> str {
+    match a.floor {
+        .Some(i) => "${a.atlas[a.at].key}/${a.atlas[a.at].floors[i].name}"
+        .None => ""
+    }
+}
+
+fn App.ask(mut a: App, move job: Job) {
+    a.outbox.push(move job)
+    a.waiting += 1
+}
+
+pub fn App.open_map(mut a: App, i: u64) {
+    a.at = i
+    a.floor = .None
+    a.picked = .None
+    a.extracts = []
+    a.base_doc = .None
+    a.problem = ""
+    a.base_tiles.clear()
+    a.cam = mapview.Camera.fit(a.atlas[i].area, a.cam.w, a.cam.h, a.atlas[i].max_zoom.to_f64() + 1.0)
+    if !a.atlas[i].svg.is_empty() {
+        let url = a.atlas[i].svg.clone()
+        let slot = a.base_key()
+        let show: Vec<str> = [a.atlas[i].svg_layer.clone()]
+        a.ask(Job { url: move url, want: .Svg { slot: move slot, show: move show } })
+    }
+    let map = a.base_key()
+    a.ask(Job { url: MAPS_URL, want: .Extracts { map: move map } })
+    a.open_floor(.None)
+}
+
+pub fn App.open_floor(mut a: App, floor: Option<u64>) {
+    a.floor = floor
+    a.floor_doc = .None
+    a.floor_tiles.clear()
+    a.dirty = true
+    let .Some(f) = floor else { return }
+    let layer = a.atlas[a.at].floors[f].svg_layer.clone()
+    if a.atlas[a.at].svg.is_empty() || layer.is_empty() { return }
+    let url = a.atlas[a.at].svg.clone()
+    let slot = a.floor_key()
+    let show: Vec<str> = [move layer]
+    a.ask(Job { url: move url, want: .Svg { slot: move slot, show: move show } })
+}
+
+/// Takes one result of the loader. Results for a map or floor that is not open are dropped.
+pub fn App.take(mut a: App, move got: Loaded) {
+    if a.waiting > 0 { a.waiting -= 1 }
+    let base = a.base_key()
+    let floor = a.floor_key()
+    match move got {
+        .Tile { layer, id, tile } => {
+            if layer == base { a.base_tiles.put(id, move tile) }
+            else if layer == floor { a.floor_tiles.put(id, move tile) }
+            else { return }
+        }
+        .Svg { slot, doc } => {
+            if slot == base { a.base_doc = .Some(move doc) }
+            else if slot == floor { a.floor_doc = .Some(move doc) }
+            else { return }
+        }
+        .Extracts { map, list } => { if map == base { a.extracts = move list } }
+        .Failed { url, why } => { a.problem = "$why: $url" }
+    }
+    a.dirty = true
+}
+
+priv fn tile_url(form: str, id: mapview.TileId) -> str {
+    form.replace("{z}", "${id.z}").replace("{x}", "${id.x}").replace("{y}", "${id.y}")
+}
+
+/// Asks for the tiles of the view that are not loaded and not on their way.
+priv fn App.ask_tiles(mut a: App, ids: [mapview.TileId]) {
+    for id in ids {
+        if !a.base_tiles.contains(id) {
+            a.base_tiles.put(id, .Waiting)
+            let url = tile_url(a.atlas[a.at].tiles, id)
+            let layer = a.base_key()
+            a.ask(Job { url: move url, want: .Tile { layer: move layer, id } })
+        }
+        if a.floor is .Some(f) {
+            if !a.atlas[a.at].floors[f].tiles.is_empty() && !a.floor_tiles.contains(id) {
+                a.floor_tiles.put(id, .Waiting)
+                let url = tile_url(a.atlas[a.at].floors[f].tiles, id)
+                let layer = a.floor_key()
+                a.ask(Job { url: move url, want: .Tile { layer: move layer, id } })
+            }
+        }
+    }
+}
+
+/// Draws the map into `p`, `density` pixels for each point.
+pub fn App.paint(mut a: App, mut p: mapview.Picture, density: f64) {
+    let w = std.f64.round(a.cam.w * density).to_u64()
+    let h = std.f64.round(a.cam.h * density).to_u64()
+    p.begin(w, h, density, svg.rgba(16, 18, 20, 255)) catch { _ => return }
+    if a.uses_tiles() {
+        let set = a.atlas[a.at].tile_set()
+        let ids = set.needed(a.cam, density)
+        a.ask_tiles(ids)
+        p.draw_tiles(a.cam, set, ids, mut a.base_tiles)
+        if a.floor is .Some(_) {
+            p.fade(0.3)
+            p.draw_tiles(a.cam, set, ids, mut a.floor_tiles)
+        }
+    } else {
+        let place = a.atlas[a.at].svg_area
+        if a.base_doc is .Some(doc) { p.draw_vector(a.cam, doc, place) }
+        if a.floor is .Some(_) {
+            p.fade(0.2)
+            if a.floor_doc is .Some(doc) { p.draw_vector(a.cam, doc, place) }
+        }
+    }
+    a.dirty = false
+}
+
+pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Touch(t) => {
+            let before = a.cam
+            let click = a.hand.apply(mut a.cam, t)
+            if a.cam != before { a.dirty = true }
+            if click is .Some(at) {
+                let spots: Vec<mapview.Pt> = []
+                for e in a.extracts { spots.push(a.atlas[a.at].projection.to_flat(e.at)) }
+                a.picked = if a.show_extracts { a.cam.pick(spots, at, 14.0) } else { .None }
+            }
+        }
+        .Map(i) => a.open_map(i)
+        .Floor(f) => a.open_floor(f)
+        .Picture(photo) => {
+            a.photo = photo
+            a.dirty = true
+        }
+        .Extracts => a.show_extracts = !a.show_extracts
+    }
+    move cmds
+}

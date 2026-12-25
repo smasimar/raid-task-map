@@ -1,0 +1,107 @@
+/// The maps of the game, from `maps.json` (tarkov.dev data).
+namespace raidmap
+
+pub struct Floor { name: str, svg_layer: str, tiles: str }
+
+pub struct MapInfo {
+    key: str
+    projection: mapview.Projection
+    /// The flat area of the map, and of its SVG.
+    area: mapview.Area
+    svg_area: mapview.Area
+    svg: str
+    svg_layer: str
+    tiles: str
+    tile_size: f64
+    min_zoom: i64
+    max_zoom: i64
+    floors: Vec<Floor>
+}
+
+/// "streets-of-tarkov" -> "Streets of Tarkov".
+pub fn title_of(key: str) -> str {
+    let out = ""
+    for word in key.split("-") {
+        if !out.is_empty() { out.push(" ") }
+        if word == "of" || word == "the" && !out.is_empty() || word.is_empty() { out.push(word) }
+        else {
+            out.push(std.text.ascii_upper_str(word[0..1].clone()))
+            out.push(word[1..word.len()])
+        }
+    }
+    out
+}
+
+pub fn MapInfo.tile_set(m: MapInfo) -> mapview.TileSet {
+    mapview.TileSet { size: m.tile_size, min_level: m.min_zoom, max_level: m.max_zoom, area: m.area }
+}
+
+priv fn corners(p: mapview.Projection, c: std.json.Cursor) -> mapview.Area fails { std.json.Bad } {
+    let a = c.index(0)?
+    let b = c.index(1)?
+    p.area(
+        mapview.Pt { x: a.index(0)?.as_f64()?, y: a.index(1)?.as_f64()? },
+        mapview.Pt { x: b.index(0)?.as_f64()?, y: b.index(1)?.as_f64()? })
+}
+
+pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
+    let out: Vec<MapInfo> = []
+    let all = std.json.Cursor.new(json)
+    while all.next_elem()? is .Some(m) {
+        let t = m.field("transform")?
+        let projection = mapview.Projection.new(
+            t.index(0)?.as_f64()?, t.index(1)?.as_f64()?, t.index(2)?.as_f64()?, t.index(3)?.as_f64()?,
+            m.f64_or("coordinateRotation", 0.0)?)
+        let area = corners(projection, m.field("bounds")?)?
+        let svg_area = area
+        if m.opt_field("svgBounds")? is .Some(b) { svg_area = corners(projection, b)? }
+        let floors: Vec<Floor> = []
+        if m.opt_field("layers")? is .Some(found) {
+            let layers = found
+            while layers.next_elem()? is .Some(f) {
+                floors.push(Floor {
+                    name: f.str_or("name", "")?
+                    svg_layer: f.str_or("svgLayer", "")?
+                    tiles: f.str_or("tilePath", "")?
+                })
+            }
+        }
+        out.push(MapInfo {
+            key: m.field("key")?.as_str()?
+            projection, area, svg_area
+            svg: m.str_or("svgPath", "")?
+            svg_layer: m.str_or("svgLayer", "")?
+            tiles: m.str_or("tilePath", "")?
+            tile_size: m.f64_or("tileSize", 256.0)?
+            min_zoom: m.i64_or("minZoom", 0)?
+            max_zoom: m.i64_or("maxZoom", 6)?
+            floors: move floors
+        })
+    }
+    move out
+}
+
+pub struct Extract { name: str, faction: str, at: mapview.Pt, height: f64 }
+
+/// The extracts of the map `key`, with their English names.
+pub fn read_extracts(maps: [u8], names: [u8], key: str) -> Vec<Extract> fails { std.json.Bad } {
+    let out: Vec<Extract> = []
+    let text = std.json.Cursor.new(names).field("data")?
+    let all = std.json.Cursor.new(maps).field("data")?.field("maps")?
+    while all.next_field()? is .Some(f) {
+        let m = f.value
+        if m.str_or("normalizedName", "")? != key { continue }
+        let list = m.field("extracts")?
+        while list.next_elem()? is .Some(e) {
+            let id = e.str_or("name", "")?
+            let p = e.field("position")?
+            out.push(Extract {
+                name: text.str_or(id, id)?
+                faction: e.str_or("faction", "")?
+                at: mapview.Pt { x: p.field("x")?.as_f64()?, y: p.field("z")?.as_f64()? }
+                height: p.field("y")?.as_f64()?
+            })
+        }
+    }
+    move out
+}

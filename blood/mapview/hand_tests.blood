@@ -1,0 +1,32 @@
+namespace mapview
+
+priv fn start() -> Camera {
+    Camera.fit(Area { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 }, 100.0, 100.0, 6.0)
+}
+
+test "a press that stays is a click and does not move the map" {
+    let c = start()
+    let h = Hand {}
+    assert h.apply(mut c, .Down { at: Pt.new(20.0, 20.0) }) is .None
+    assert h.apply(mut c, .Move { at: Pt.new(22.0, 21.0) }) is .None
+    assert h.apply(mut c, .Up { at: Pt.new(22.0, 21.0) }) is .Some(_)
+    assert c == start()
+}
+
+test "a drag moves the map as far as the pointer and is not a click" {
+    let c = start()
+    let h = Hand {}
+    let _ = h.apply(mut c, .Down { at: Pt.new(20.0, 20.0) })
+    let _ = h.apply(mut c, .Move { at: Pt.new(23.0, 20.0) })
+    let _ = h.apply(mut c, .Move { at: Pt.new(40.0, 20.0) })
+    assert c.at.x == start().at.x - 20.0
+    assert h.apply(mut c, .Up { at: Pt.new(40.0, 20.0) }) is .None
+    assert !h.held
+}
+
+test "a move with no press does nothing" {
+    let c = start()
+    let h = Hand {}
+    let _ = h.apply(mut c, .Move { at: Pt.new(80.0, 20.0) })
+    assert c == start()
+}

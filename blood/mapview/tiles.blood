@@ -1,0 +1,118 @@
+/// Tile layers: which tiles a view needs, and a cache for the tiles that the caller has loaded.
+/// This file does no loading, so a caller can take tiles from the network, a disk or a test.
+namespace mapview
+
+@derive(Copy, Eq, Hash, Show)
+pub struct TileId { pub z: i64, pub x: i64, pub y: i64 }
+
+/// A tile pyramid. A tile of level `z` is `size` flat units divided by `2^z` on each side.
+@derive(Copy, Eq, Show)
+pub struct TileSet {
+    pub size: f64 = 256.0
+    pub min_level: i64 = 0
+    pub max_level: i64 = 6
+    /// Tiles outside this flat area do not exist.
+    pub area: Area
+}
+
+/// The most tiles that one view asks for. A view that needs more takes a coarser level.
+pub const VIEW_TILES: u64 = 160u64
+
+/// The flat area of a tile.
+pub fn TileSet.place(t: TileSet, id: TileId) -> Area {
+    let side = t.size / std.f64.exp2(id.z.to_f64())
+    let x = id.x.to_f64() * side
+    let y = id.y.to_f64() * side
+    Area { x0: x, y0: y, x1: x + side, y1: y + side }
+}
+
+/// The tiles that `cam` shows, on a screen with `density` pixels for each point. The tiles nearest
+/// to the middle of the view come first.
+pub fn TileSet.needed(t: TileSet, cam: Camera, density: f64) -> Vec<TileId> {
+    let ideal = std.f64.round(cam.zoom + std.f64.log2(std.f64.max(density, 0.25)))
+    let z = std.f64.min(std.f64.max(ideal, t.min_level.to_f64()), t.max_level.to_f64()).to_i64()
+    loop {
+        let ids = tiles_at(t, cam, z)
+        if ids.len() <= VIEW_TILES || z <= t.min_level { return move ids }
+        z -= 1
+    }
+}
+
+priv fn tiles_at(t: TileSet, cam: Camera, z: i64) -> Vec<TileId> {
+    let seen = cam.seen()
+    let side = t.size / std.f64.exp2(z.to_f64())
+    let x0 = std.f64.max(seen.x0, t.area.x0)
+    let y0 = std.f64.max(seen.y0, t.area.y0)
+    let x1 = std.f64.min(seen.x1, t.area.x1)
+    let y1 = std.f64.min(seen.y1, t.area.y1)
+    let ids: Vec<TileId> = []
+    if x0 >= x1 || y0 >= y1 { return move ids }
+    let first_x = std.f64.floor(x0 / side).to_i64()
+    let first_y = std.f64.floor(y0 / side).to_i64()
+    let last_x = std.f64.ceil(x1 / side).to_i64()
+    let last_y = std.f64.ceil(y1 / side).to_i64()
+    for y in first_y..last_y {
+        for x in first_x..last_x { ids.push(TileId { z, x, y }) }
+    }
+    let mx = cam.at.x / side - 0.5
+    let my = cam.at.y / side - 0.5
+    ids.sort_by { (a: TileId, b: TileId) -> Ordering =>
+        let da = std.f64.hypot(a.x.to_f64() - mx, a.y.to_f64() - my)
+        let db = std.f64.hypot(b.x.to_f64() - mx, b.y.to_f64() - my)
+        if da < db { Ordering.Less } else if da > db { Ordering.Greater } else { Ordering.Equal }
+    }
+    move ids
+}
+
+/// The state of one tile.
+pub enum Tile {
+    /// The caller asked for it and has no answer yet.
+    Waiting
+    /// It does not exist or did not load.
+    Missing
+    Ready { picture: image.Image }
+}
+
+/// Loaded tiles. When it is full, the tiles that were not drawn for the longest time go first.
+pub struct TileCache {
+    priv tiles: Map<TileId, Tile>
+    /// The turn in which each tile was last drawn or put.
+    priv used: Map<TileId, u64>
+    priv most: u64
+    priv turn: u64
+}
+
+pub fn TileCache.new(most: u64) -> TileCache {
+    TileCache { tiles: Map.new(), used: Map.new(), most: std.num.max<u64>(most, VIEW_TILES), turn: 0 }
+}
+
+pub fn TileCache.len(c: TileCache) -> u64 { c.tiles.len() }
+pub fn TileCache.contains(c: TileCache, id: TileId) -> bool { c.tiles.contains(id) }
+pub fn TileCache.clear(mut c: TileCache) {
+    c.tiles = Map.new()
+    c.used = Map.new()
+}
+
+pub fn TileCache.put(mut c: TileCache, id: TileId, move tile: Tile) {
+    c.tiles.insert(id, move tile)
+    c.touch(id)
+    while c.tiles.len() > c.most {
+        let oldest = id
+        let age = c.turn
+        for k in c.used.keys_view() {
+            let turn = c.used.lookup(k) ?? 0
+            if turn < age {
+                age = turn
+                oldest = k
+            }
+        }
+        if oldest == id { return }
+        c.tiles.remove(oldest)
+        c.used.remove(oldest)
+    }
+}
+
+fn TileCache.touch(mut c: TileCache, id: TileId) {
+    let turn = c.turn
+    c.used.insert(id, turn)
+}

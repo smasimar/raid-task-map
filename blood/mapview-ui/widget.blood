@@ -1,0 +1,68 @@
+/// The map as a `ui` node. Children of `surface` lie over the picture; `pin` puts one at a map point.
+namespace mapview.ui
+
+/// The uploaded picture.
+@derive(Copy)
+pub struct Screen { pub image: ui.ImageId = ui.ImageId.none() }
+
+/// Sends the pixels of `p` to the window. Call it after each redraw of the picture.
+pub fn Screen.upload(mut s: Screen, mut sh: ui.Window, p: mapview.Picture) needs { ui.WindowHost } {
+    s.image = sh.replace_image(s.image, p.pixels(), p.width(), p.height())
+}
+
+/// A map of the size of `cam`. `held` is `Hand.held`: moves with no button down are not sent.
+pub fn surface<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    cam: mapview.Camera,
+    screen: Screen,
+    held: bool,
+    send: |mapview.Touch| -> Msg,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let w = cam.w.to_f32()
+    let h = cam.h.to_f32()
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
+        if !screen.image.is_none() { v.image("picture", ui.Size { w, h }, screen.image) }
+        body(mut v)
+    }
+    v.on_input { move ev =>
+        let at = mapview.Pt { x: ev.x.to_f64(), y: ev.y.to_f64() }
+        match ev.kind {
+            .Down { button, clicks: _ } => if button is .Left { .Send(send(.Down { at })) } else { .Pass }
+            .Move => if held { .Send(send(.Move { at })) } else { .Pass }
+            .Up { button: _ } => .Send(send(.Up { at }))
+            .Cancel => .Send(send(.Cancel))
+            .Wheel { dx: _, dy, precise } => .Send(send(.Wheel { at, steps: wheel_steps(dy.to_f64(), precise) }))
+            _ => .Pass
+        }
+    }
+}
+
+/// Zoom levels for one wheel event: half a level for a notch, less for a trackpad.
+pub fn wheel_steps(dy: f64, precise: bool) -> f64 {
+    if precise { std.f64.min(std.f64.max(-dy / 100.0, -0.5), 0.5) }
+    else if dy > 0.0 { -0.5 }
+    else if dy < 0.0 { 0.5 }
+    else { 0.0 }
+}
+
+/// Puts `body` with its top left corner at the flat point `p`, moved by `dx`, `dy` points. It draws
+/// nothing when that place is not in the view.
+pub fn pin<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    cam: mapview.Camera,
+    p: mapview.Pt,
+    dx: f64,
+    dy: f64,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let s = cam.to_screen(p)
+    let x = s.x + dx
+    let y = s.y + dy
+    if x < 0.0 || y < 0.0 || x >= cam.w || y >= cam.h { return }
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.col(key, ui.Box { w: .Hug, h: .Hug, pad }) { mut v => body(mut v) }
+}

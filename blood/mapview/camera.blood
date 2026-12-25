@@ -1,0 +1,98 @@
+/// What part of the map the view shows. All moves keep the camera valid, so a caller can feed it
+/// raw drag and wheel input.
+namespace mapview
+
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    /// The flat point in the middle of the view.
+    pub at: Pt
+    pub zoom: f64
+    /// The size of the view in points.
+    pub w: f64
+    pub h: f64
+    pub min_zoom: f64
+    pub max_zoom: f64
+    /// The middle of the view stays inside this flat area.
+    pub limit: Area
+}
+
+/// A camera that shows all of `area`. It can zoom from half of that size to `max_zoom`.
+pub fn Camera.fit(area: Area, w: f64, h: f64, max_zoom: f64) -> Camera {
+    let zoom = std.f64.min(fit_zoom(area, w, h), max_zoom)
+    Camera { at: area.center(), zoom, w, h, min_zoom: zoom - 1.0, max_zoom, limit: area }
+}
+
+priv fn fit_zoom(area: Area, w: f64, h: f64) -> f64 {
+    let sx = w / std.f64.max(area.width(), 0.000001)
+    let sy = h / std.f64.max(area.height(), 0.000001)
+    std.f64.log2(std.f64.max(std.f64.min(sx, sy), 0.000001))
+}
+
+/// Points on the screen for one flat unit.
+pub fn Camera.scale(c: Camera) -> f64 { std.f64.exp2(c.zoom) }
+
+pub fn Camera.to_screen(c: Camera, p: Pt) -> Pt {
+    let s = c.scale()
+    Pt { x: (p.x - c.at.x) * s + c.w * 0.5, y: (p.y - c.at.y) * s + c.h * 0.5 }
+}
+
+pub fn Camera.to_flat(c: Camera, p: Pt) -> Pt {
+    let s = c.scale()
+    Pt { x: (p.x - c.w * 0.5) / s + c.at.x, y: (p.y - c.h * 0.5) / s + c.at.y }
+}
+
+/// The flat area that the view shows.
+pub fn Camera.seen(c: Camera) -> Area {
+    Area.of(c.to_flat(Pt { x: 0.0, y: 0.0 }), c.to_flat(Pt { x: c.w, y: c.h }))
+}
+
+priv fn Camera.settle(mut c: Camera) {
+    c.at = Pt {
+        x: std.f64.min(std.f64.max(c.at.x, c.limit.x0), c.limit.x1)
+        y: std.f64.min(std.f64.max(c.at.y, c.limit.y0), c.limit.y1)
+    }
+}
+
+/// Moves the map with a pointer that went `dx`, `dy` points.
+pub fn Camera.drag(mut c: Camera, dx: f64, dy: f64) {
+    let s = c.scale()
+    c.at = Pt { x: c.at.x - dx / s, y: c.at.y - dy / s }
+    c.settle()
+}
+
+/// Zooms by `steps` levels. The map point under the screen point `hold` stays in its place.
+pub fn Camera.zoom_by(mut c: Camera, steps: f64, hold: Pt) {
+    let before = c.to_flat(hold)
+    c.zoom = std.f64.min(std.f64.max(c.zoom + steps, c.min_zoom), c.max_zoom)
+    let after = c.to_flat(hold)
+    c.at = Pt { x: c.at.x + before.x - after.x, y: c.at.y + before.y - after.y }
+    c.settle()
+}
+
+/// Changes the size of the view. The middle of the view stays in its place.
+pub fn Camera.resize(mut c: Camera, w: f64, h: f64) {
+    c.w = w
+    c.h = h
+}
+
+/// Puts `p` in the middle, at `zoom` or closer.
+pub fn Camera.look_at(mut c: Camera, p: Pt, zoom: f64) {
+    c.at = p
+    c.zoom = std.f64.min(std.f64.max(c.zoom, zoom), c.max_zoom)
+    c.settle()
+}
+
+/// The index of the point nearest to the screen point `at`, no farther than `reach` points.
+pub fn Camera.pick(c: Camera, points: [Pt], at: Pt, reach: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let near = reach
+    for i in 0..points.len() {
+        let s = c.to_screen(points[i])
+        let d = std.f64.hypot(s.x - at.x, s.y - at.y)
+        if d <= near {
+            near = d
+            best = .Some(i)
+        }
+    }
+    best
+}

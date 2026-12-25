@@ -8,11 +8,13 @@ priv const CONFIG_PATH: str = "config.json"
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         // only a stand-in for TarkovTracker on this computer can use plain HTTP
-        let local = (option_after("--tracker") ?? "").starts_with("http://127.0.0.1:")
+        let local = (option_after("--tracker") ?? "").starts_with("http://127.0.0.1:") || (option_after("--updates") ?? "").starts_with("http://127.0.0.1:")
         let web = http.ClientFetchConfig { allow_http: local, allow_private_ips: local, ..http.ClientFetchConfig.default() }
-        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Decompress(64 * 1024 * 1024), ui.WindowHost, Win } {
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Redirects(http.RedirectConfig {}), http.Client.Decompress(64 * 1024 * 1024), ui.WindowHost, Win } {
             start() catch { e => {
                 std.sys.Stdio.eprintln(e.why)
+                // a start with a double click has no console
+                if std.sys.Env.arg(0) is .None { show_fault(e.why) }
                 1u8
             } }
         }
@@ -23,8 +25,11 @@ priv fn start() -> u8
     needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, Win }
     fails { NoFile }
 {
-    let bytes = std.sys.Fs.read("maps.json") catch { _ => fail NoFile { why: "maps.json is not in this folder" } }
-    let atlas = read_atlas(bytes) catch { _ => fail NoFile { why: "maps.json is not valid" } }
+    // the settings are beside the program, from wherever it starts
+    let exe = program_path()
+    let print = std.sys.Env.arg(0) is .Some(first) && first != "--tracker" && first != "--updates" && first != "--dir" && first != "--no-update"
+    if !print && !go_to(option_after("--dir") ?? folder_of(exe)) { fail NoFile { why: "cannot open the folder of the settings" } }
+    let atlas = read_atlas(std.bytes.of_str(DATA_MAPS)) catch { _ => fail NoFile { why: "the maps are not valid" } }
     let home = std.sys.Env.var("LOCALAPPDATA") ?? "."
     let dir = "$home/raid-task-map/files"
     std.sys.Fs.make_dir_all(dir) catch { _ => fail NoFile { why: "cannot make $dir" } }
@@ -58,12 +63,16 @@ priv fn start() -> u8
         print_story(std.sys.Env.arg(1) ?? "pve", dir)?
         return 0
     }
+    if std.sys.Env.arg(0) == .Some("--update") {
+        print_update(option_after("--updates") ?? RELEASES_URL, exe)?
+        return 0
+    }
     if std.sys.Env.arg(0) == .Some("--marks") {
         print_marks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
         return 0
     }
     if std.sys.Env.arg(0) is .Some(word) {
-        if word != "--shot" && word != "--tracker" { fail NoFile { why: "unknown option $word" } }
+        if word != "--shot" && word != "--tracker" && word != "--updates" && word != "--dir" && word != "--no-update" { fail NoFile { why: "unknown option $word" } }
     }
     // The settings are those of the Python app.
     let config = Config.new()
@@ -99,8 +108,17 @@ priv fn start() -> u8
         app.desk.notice = e.why.clone()
         State.new()
     } }
-    let routes: Option<Vec<u8>> = try { std.sys.Fs.read("story_routes.json")? }
-    if routes is .Some(text) { app.tale.routes = read_routes(text) }
+    app.tale.routes = read_routes(std.bytes.of_str(DATA_ROUTES))
+    app.renew.url = option_after("--updates") ?? RELEASES_URL
+    app.renew.exe = exe.clone()
+    if !shot {
+        // the program before the last update
+        std.sys.Fs.remove("$exe.old") catch { _ => () }
+        if app.setup.config.auto_update && !has_option("--no-update") { app.ask_releases() }
+    } else if has_option("--updates") {
+        app.renew.notes_open = true
+        app.ask_releases()
+    }
     app.use_mode(app.setup.config.active_mode())
     app.outbox.push(Job { url: MAPS_URL, want: .Places })
     app.waiting += 1
@@ -145,6 +163,7 @@ priv fn start() -> u8
         // Names of screenshots, to see the trail and the arrow, with the timer of a sample raid.
         let n: u64 = 6
         while std.sys.Env.arg(n) is .Some(name) {
+            if name.starts_with("--") { break }
             if name.starts_with("+") {
                 app.shot_option(name)
                 n += 1
@@ -186,6 +205,21 @@ priv fn plan_of(c: Config) -> WatchPlan needs { Win, std.sys.Fs, std.sys.Env } {
     let logs = c.logs_dir.trim().clone()
     if logs.is_empty() { logs = find_logs() }
     WatchPlan { shots_dir: move shots, delete_shots: c.delete_shots, logs_dir: move logs, state_path: STATE_PATH }
+}
+
+priv fn has_option(name: str) -> bool needs { std.sys.Env } {
+    let n: u64 = 0
+    while std.sys.Env.arg(n) is .Some(text) {
+        if text == name { return true }
+        n += 1
+    }
+    false
+}
+
+priv fn folder_of(path: str) -> str {
+    let end: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { end = i } }
+    if end == 0 { "." } else { path[0..end + 1].clone() }
 }
 
 /// The text after `name` on the command line.
@@ -299,6 +333,13 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
         if !app.desk.page.is_empty() {
             if !open_page(app.desk.page) { app.desk.notice = "Cannot open the web page." }
             app.desk.page = ""
+        }
+        // the changes of the task list go to the file first
+        if app.renew.restart && app.desk.edits.len() == 0 {
+            app.renew.restart = false
+            if start_program(app.renew.exe) { return }
+            app.renew.closed = false
+            app.setup.line = "The app did not start again. Start it yourself."
         }
         let kind = w.step_host_with(app, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }

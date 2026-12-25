@@ -36,6 +36,7 @@ pub fn setup_page(a: App, mut v: ui.View<Msg>) {
                 switch_row(mut v, "map", "Select the map when a raid loads", a.setup.auto_map, .AutoMap)
                 switch_row(mut v, "view", "Open the Map tab when a raid loads, and go back to the Tasks tab after it", a.setup.auto_view, .AutoView)
             }
+            update_part(a, mut v)
             v.row("save", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
                 ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .SaveSetup)
                 ui.kit.button(mut v, "no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .DropSetup)
@@ -105,6 +106,29 @@ priv fn folder_part(a: App, mut v: ui.View<Msg>) {
         ui.kit.field(mut v, "logs", "Leave empty to find it automatically", s.logs, .Dark, { move c => Msg.SetupText { which: .Logs, change: c } })
         if k.session.is_empty() { told_ok(mut v, "g", "Game logs not found. Type the path of the Logs folder in the game folder.", false) }
         else { told_ok(mut v, "g", "Reading ${k.logs_dir}", true) }
+    }
+}
+
+priv fn update_part(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    heading(mut v, "updates", "Updates")
+    v.col("updatebox", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+        switch_row(mut v, "auto", "Look for a new version on GitHub when the app starts", a.setup.auto_update, .AutoUpdate)
+        v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            tiny(mut v, "check", "Check for updates", "", .CheckUpdate)
+            tiny(mut v, "git", "GitHub page", "github.com/smasimar/raid-task-map", .Page("https://github.com/smasimar/raid-task-map"))
+            tiny(mut v, "notes", if a.renew.notes_open { "Hide the patch notes" } else { "Patch notes" }, "", .ShowNotes)
+            if a.renew.state is .Failed { told_ok(mut v, "line", a.update_line(), false) } else { hint(mut v, "line", a.update_line()) }
+        }
+        if a.renew.notes_open {
+            if a.renew.list.len() == 0 { hint(mut v, "none", if a.renew.state is .Checking { "Loading…" } else { "There are no releases." }) }
+            for i in 0..a.renew.list.len() {
+                let r = a.renew.list[i]
+                let mark = if r.version == VERSION { "  (installed)" } else if later_version(r.version, VERSION) { "  (new)" } else { "" }
+                v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+                if !r.notes.is_empty() { hint(mut v, "b$i", r.notes) }
+            }
+        }
     }
 }
 

@@ -21,6 +21,9 @@ pub enum Want {
     Crafts { mode: str, again: bool }
     /// The story chapters.
     Story { mode: str, again: bool }
+    /// The releases of this program, and one of them to install.
+    Releases
+    Install { exe: str, size: u64, digest: str }
     /// A small picture.
     Icon
 }
@@ -49,6 +52,8 @@ pub enum Loaded {
     Crafts { mode: str, book: Option<CraftBook>, why: str }
     Story { mode: str, book: Option<StoryBook>, why: str }
     Icon { url: str, picture: image.Image }
+    Releases { list: Vec<Release>, why: str }
+    Installed { why: str }
     /// The counters of the watcher.
     Stats { stats: WatchStats }
     /// An icon that does not exist. The program works without it.
@@ -212,6 +217,8 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.
         .Progress { mode, token, etag } => get_progress(job.url, mode, token, etag)
         .Crafts { mode, again } => load_crafts(mode, again, dir)
         .Story { mode, again } => load_story(mode, again, dir)
+        .Releases => load_releases(job.url)
+        .Install { exe, size, digest } => install(job.url, exe, size, digest)
         .Icon => {
             let bytes = fetch(job.url, dir) catch { _ => return .Nothing }
             let img = image.decode(bytes, image.Caps.default()) catch { _ => return .Nothing }

@@ -13,6 +13,9 @@ pub extern service Win {
     fn memory_lock(memory: u64) -> u64 = "GlobalLock";
     fn memory_unlock(memory: u64) -> i32 = "GlobalUnlock";
     fn memory_put(to: u64, @ptr from: [u16], size: u64) -> () = "RtlMoveMemory";
+    fn module_path(module: u64, @ptr mut path: [u16], size: u32) -> u32 = "GetModuleFileNameW";
+    fn go_to(@ptr folder: [u16]) -> i32 = "SetCurrentDirectoryW";
+    fn message(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
 }
 
 priv const DOCUMENTS: i32 = 5
@@ -62,6 +65,26 @@ pub fn is_web_page(url: str) -> bool {
 pub fn open_page(url: str) -> bool needs { Win } {
     if !is_web_page(url) { return false }
     Win.shell_open(0, wide("open"), wide(url), 0, 0, 1) > 32
+}
+
+/// The path of this program.
+pub fn program_path() -> str needs { Win } {
+    let path: Vec<u16> = Vec.filled(1024, 0)
+    let n = Win.module_path(0, mut path, 1023)
+    if n == 0 || n >= 1023 { "" } else { from_wide(path) }
+}
+
+/// Makes `folder` the current one.
+pub fn go_to(folder: str) -> bool needs { Win } { Win.go_to(std.sys.utf8_to_utf16_nul(folder)) != 0 }
+
+/// A fault before the window is open.
+pub fn show_fault(text: str) needs { Win } {
+    let _ = Win.message(0, std.sys.utf8_to_utf16_nul(text), wide("Raid Task Map"), 0x10)
+}
+
+/// Starts a program that is in its folder already.
+pub fn start_program(exe: str) -> bool needs { Win } {
+    exe.ends_with(".exe") && Win.shell_open(0, wide("open"), std.sys.utf8_to_utf16_nul(exe), 0, 0, 1) > 32
 }
 
 /// Puts text on the clipboard.

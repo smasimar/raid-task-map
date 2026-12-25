@@ -76,6 +76,10 @@ pub enum Msg {
     Reload(Reload)
     CopyLog
     OpenLogs
+    CheckUpdate
+    YesUpdate
+    NoUpdate
+    ShowNotes
 }
 
 pub const SIDE: f32 = 220.0
@@ -145,6 +149,7 @@ pub struct App {
     tale: Tale = Tale {}
     setup: Setup
     status: Status = Status {}
+    renew: Renewal = Renewal {}
     /// Small pictures by address. No image yet: it is on its way or does not exist.
     icons: Map<str, ui.ImageId>
     /// Pictures that the window must take.
@@ -421,6 +426,14 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.status.shot_time = a.now
             a.note("position", "${one_digit(at.x)}, ${one_digit(at.z)} from a screenshot", false)
             a.place_you(at)
+        }
+        .Releases { list, why } => {
+            a.hear_releases(list, why)
+            return
+        }
+        .Installed { why } => {
+            a.hear_installed(why)
+            return
         }
         .Stats { stats } => {
             a.hear_stats(stats)
@@ -800,6 +813,13 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             .No => ()
         }
         .CopyLog => a.setup.copy = a.log_lines()
+        .CheckUpdate => a.ask_releases()
+        .YesUpdate => a.accept_update()
+        .NoUpdate => a.refuse_update()
+        .ShowNotes => {
+            a.renew.notes_open = !a.renew.notes_open
+            if a.renew.notes_open && a.renew.list.len() == 0 { a.ask_releases() }
+        }
         .OpenLogs => a.setup.open_logs = true
         .Page(url) => a.desk.page = url.clone()
         .ReadProgress => if a.now - a.tracker.read_at >= 5.0 { a.tracker.read_at = -1000.0 }

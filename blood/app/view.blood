@@ -24,6 +24,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                         choice(mut v, "crafts", "Crafts", a.tab is .Crafts, .Tab(.Crafts))
                     }
                     choice(mut v, "settings", "Settings", a.tab is .Settings, .Tab(.Settings))
+                    if a.update_box() is .Some(b) { update_plate(b, mut v) }
                     let waits = a.writes_line()
                     if !waits.is_empty() {
                         let gold = v.style(ui.Style { color: .Some(if a.tracker.error.is_empty() { ui.Color.from_rgb(0xe8c36a, 1.0) } else { ui.Color.srgb(255, 120, 90, 1.0) }), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 2.0) })
@@ -58,6 +59,20 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 mark_tip(a, mut v)
             }
             mission(a, mut v)
+        }
+    }
+}
+
+/// The question about a new version.
+priv fn update_plate(b: UpdateBox, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1d2a1c, 1.0)), radius: 8.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3f6b34, 1.0)), pad: ui.Insets.all(10.0) })
+    v.col("update", ui.Box { gap: 6.0, style: look }) { mut v =>
+        v.text("t", b.title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+        v.text("m", b.text, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+        v.row("b", ui.Box { gap: 6.0 }) { mut v =>
+            if !b.yes.is_empty() { ui.kit.button(mut v, "yes", b.yes, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .YesUpdate) }
+            if !b.no.is_empty() { ui.kit.button(mut v, "no", b.no, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .NoUpdate) }
         }
     }
 }

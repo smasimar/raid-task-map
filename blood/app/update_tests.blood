@@ -1,0 +1,89 @@
+/// The search for a new version. GitHub is not asked: the tests have its answer as text.
+namespace raidmap
+
+priv const SUM: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv fn answer() -> Vec<Release> fails { std.json.Bad } {
+    let file = "\"assets\":[{\"name\":\"other.zip\",\"browser_download_url\":\"https://x/o\"},{\"name\":\"raid-task-map.exe\",\"size\":10,\"digest\":\"sha256:$SUM\",\"browser_download_url\":\"https://x/new\"}]"
+    read_releases(bytes("[{\"tag_name\":\"v99.2.0\",\"draft\":true,$file},{\"tag_name\":\"v99.1.0\",\"name\":\"Crafts\",\"body\":\"- a\\r\\n- b\\n\",\"published_at\":\"2026-12-24T10:00:00Z\",$file},{\"tag_name\":\"v$VERSION\",\"name\":\"\"},{\"tag_name\":\"v0.0.1\",$file}]"))?
+}
+
+test "releases of GitHub" {
+    let r = answer()?
+    // a draft is not a release
+    assert r.len() == 3 && r[0].version == "99.1.0" && r[0].title == "Crafts" && r[0].notes == "- a\n- b" && r[0].date == "2026-12-24"
+    assert r[0].url == "https://x/new" && r[0].size == 10 && r[0].digest == SUM
+    assert r[1].title == "Version $VERSION" && r[1].url == ""
+}
+
+test "which version is later" {
+    assert later_version("0.10.0", "0.9.1") && !later_version("0.9.1", "0.10.0") && !later_version("1.0", "1.0.0") && later_version("1.0.1", "1.0")
+    assert !later_version("next", "0.1.0") && !later_version("", "0.1.0")
+}
+
+test "a new version is asked about, and installed only after your answer" {
+    let app = settled()?
+    app.outbox = []
+    do_all(mut app, [.CheckUpdate, .CheckUpdate])
+    // a second click does not start a second search
+    assert app.outbox.len() == 1 && app.renew.state is .Checking && app.update_box() is .None
+    app.take(.Releases { list: answer()?, why: "" })
+    assert app.renew.state is .Available && app.update_box() is .Some(b) && b.yes == "Update" && b.text == "99.1.0: Crafts"
+    assert app.outbox.len() == 1
+    do_all(mut app, [.NoUpdate])
+    assert app.update_box() is .None && app.update_line().contains("99.1.0 is available")
+    app.renew.later = ""
+    do_all(mut app, [.YesUpdate])
+    assert app.outbox.len() == 2 && app.outbox[1].want is .Install { exe: _, size, digest } && size == 10 && digest == SUM && app.renew.state is .Updating
+    app.take(.Installed { why: "" })
+    assert app.renew.state is .Updated && !app.renew.restart
+    do_all(mut app, [.YesUpdate])
+    assert app.renew.restart
+}
+
+test "no new version, and faults" {
+    let app = settled()?
+    let old: Vec<Release> = [answer()?[1].clone(), answer()?[2].clone()]
+    app.take(.Releases { list: move old, why: "" })
+    assert app.renew.state is .Current
+    // a release with no hash cannot be checked, so it is not offered
+    let list = answer()?
+    list[0].digest = ""
+    app.take(.Releases { list: move list, why: "" })
+    assert app.renew.state is .Current
+    app.take(.Releases { list: [], why: "offline" })
+    // a fault of the search at the start is only in Settings
+    assert app.renew.state is .Failed && app.update_box() is .None && app.update_line().contains("offline")
+    app.take(.Releases { list: answer()?, why: "" })
+    do_all(mut app, [.YesUpdate])
+    app.take(.Installed { why: "the file is not complete" })
+    assert app.update_box() is .Some(b) && b.text.contains("not complete") && b.yes == ""
+    do_all(mut app, [.NoUpdate])
+    assert app.update_box() is .None
+}
+
+test "a downloaded program is checked" {
+    let good: Vec<u8> = bytes("MZabc")
+    let sum = hex_of(std.crypto.sha256(good))
+    assert fault_in(good, 5, sum) == ""
+    assert fault_in(good, 6, sum) == "the file is not complete"
+    assert fault_in(good, 5, SUM) == "the file is not the one that GitHub has"
+    assert fault_in(bytes("<html"), 5, sum) == "the file is not a program"
+    assert hex_of(std.crypto.sha256(bytes("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "the maps and the ending routes in the program" {
+    let atlas = read_atlas(std.bytes.of_str(DATA_MAPS))?
+    assert atlas.len() == 13
+    assert read_routes(std.bytes.of_str(DATA_ROUTES)) is .Some(r) && r.chapter == "the-ticket" && r.routes.len() == 4
+}
+
+test "the new program takes the place of the old one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("app.exe", b"MZold")?
+        std.sys.Fs.write("app.exe.old", b"MZolder")?
+        assert swap_program("app.exe", bytes("MZnew")) == ""
+        assert std.sys.Fs.read("app.exe")? == bytes("MZnew") && std.sys.Fs.read("app.exe.old")? == bytes("MZold")
+        assert !(std.sys.Fs.exists("app.exe.new")?)
+    }
+}

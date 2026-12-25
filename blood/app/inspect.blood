@@ -144,9 +144,7 @@ pub fn print_crafts(mode: str, dir: str) needs { http.Client, std.sys.Fs, std.sy
 /// chapter are marked.
 pub fn print_story(mode: str, dir: str) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { NoFile } {
     let b = story_book(mode, false, dir)?
-    let routes: Option<RouteBook> = .None
-    let file: Option<Vec<u8>> = try { std.sys.Fs.read("story_routes.json")? }
-    if file is .Some(text) { routes = read_routes(text) }
+    let routes = read_routes(std.bytes.of_str(DATA_ROUTES))
     let done: Set<str> = Set.new()
     let failed: Set<str> = Set.new()
     for c in b.chapters { for i in 0..c.steps.len() {
@@ -169,5 +167,21 @@ priv fn print_chapter(v: ChapterView) needs { std.sys.Stdio } {
         let tags: Vec<str> = []
         for t in r.tags { tags.push(t.0.clone()) }
         std.sys.Stdio.eprintln("${if r.kind is .Kid { "  " } else { "" }}${r.id} ${if r.done { "D" } else { "" }}${if r.failed { "F" } else { "" }}${if r.blocked { "B" } else { "" }} ${r.text} [${joined_with(tags, "; ")}] ${r.opens} ${r.wiki}")
+    }
+}
+
+/// Looks for a new version and installs it, without a window.
+pub fn print_update(url: str, exe: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { NoFile } {
+    if load_releases(url) is .Releases { list, why } {
+        if !why.is_empty() { fail NoFile { why: "Could not check for updates: $why" } }
+        let r = newest_of(list) ?? {
+            std.sys.Stdio.eprintln("Version $VERSION. You have the newest version.")
+            return
+        }
+        std.sys.Stdio.eprintln("Version $VERSION. Installing ${list[r].version}…")
+        if install(list[r].url, exe, list[r].size, list[r].digest) is .Installed { why: fault } {
+            if !fault.is_empty() { fail NoFile { why: "The update failed: $fault" } }
+        }
+        std.sys.Stdio.eprintln("The update is installed.")
     }
 }

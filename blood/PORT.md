@@ -1,6 +1,6 @@
 # Port to Blood
 
-The Python app stays the released app until every part below is done. Order of work:
+Every part below is done. The Python app stays the released app until the first release of the `.exe`.
 
 | # | Part | From | Status |
 |---|---|---|---|
@@ -15,14 +15,15 @@ The Python app stays the released app until every part below is done. Order of w
 | 9 | Crafts tab | `crafts.py`, `index.html` | Done |
 | 10 | Story tab, wiki guides | `story.py`, `index.html` | Done |
 | 11 | Settings tab and status | `index.html` | Done |
-| 12 | Updater for one `.exe` | `updater.py` | |
+| 12 | Updater for one `.exe` | `updater.py` | Done |
 
 The Python tests of a part are ported with its code.
 
 ## Files
 
 - `config.json` and `state.json` have the same format as in the Python app. The program reads
-  `config.json` from the current folder, and reads and writes `state.json` there.
+  and writes them in the folder of the `.exe`, from wherever it starts. `--dir FOLDER` uses another
+  folder.
 - Do not use the Python app at the same time: it keeps the task list in memory, and its next change
   writes over the changes of this program.
 - A `state.json` that cannot be read is never written over.
@@ -33,11 +34,27 @@ A new trail starts with a new raid, by the start time of its first map: local ra
 
 ## Open points
 
-- `maps.json` is read from the current folder. Blood cannot put a file into the program, so the
-  release needs the file beside the `.exe`, or a step that turns it into Blood source.
+- Blood 0.0.22 cannot put a file into the program. `embed.py` turns `maps.json` and
+  `story_routes.json` into `app/data.blood`. Run it after each change of the two files.
+- Blood 0.0.22 cannot make a program without a console window. `release.py` changes that number in
+  the finished file.
 - `ui.desktop` of Blood 0.0.22 does not build with MSVC, so web pages open through `ShellExecuteW`.
 - `ui` of Blood 0.0.22 cannot turn text, so street names are always horizontal.
 - Dashed lines in the SVG maps (railroads, power lines) draw solid.
+
+## Release
+
+1. Set the new version in `app/update.blood` (`VERSION`) and `app/package.blood`.
+2. Run `py -3 blood/release.py <output folder>`. It makes `raid-task-map.exe` and `NOTICES.txt` with
+   the licenses of the Blood libraries.
+3. Make a GitHub release with the tag `v` + version, both files, and the patch notes as its text.
+
+At start (if Settings allow it) the program reads the GitHub releases and asks before it installs
+one. It checks the size and the SHA-256 that GitHub shows for the file, gives the running file the
+name `.exe.old`, and puts the new one in its place. A release with no SHA-256, a draft and a
+pre-release are not offered. The next start removes the old file.
+
+The updater of the Python app follows the branch `main` and knows nothing of these releases.
 
 ## Commands
 
@@ -57,6 +74,9 @@ raidmap --crafts pve
 raidmap --shot out.png story the-ticket "" survivor
 raidmap --story pve
 raidmap --shot out.png settings 900
+raidmap --update
+py -3 embed.py
+py -3 embed.py --check
 ```
 
 Run `blood pkg fetch` once on each PC, before the first build.
@@ -70,6 +90,10 @@ compare it with the page. `--marks` does the same for the marks and mission card
 
 `--tracker http://127.0.0.1:PORT` uses a stand-in for TarkovTracker on this computer. Use it for tests,
 with a test token.
+
+`--update` looks for a new version and installs it, without a window. `--updates
+http://127.0.0.1:PORT/list` uses a stand-in for the GitHub list, also for the window and for
+`--shot`. `--no-update` starts without the search.
 
 `--crafts` prints the cost and profit of each craft of a game mode, twice: with the 24-hour average
 and trader prices, and with the lowest offers and no traders.

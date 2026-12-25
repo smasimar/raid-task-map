@@ -1,0 +1,246 @@
+/// Looks for a newer release on GitHub and installs it. The program is one `.exe`, so an update is
+/// one file: the new one takes the place of the old one, and the program starts again. Windows lets
+/// a running program get another name, so the old file waits as `.old` until the next start.
+namespace raidmap
+
+/// The version of this program. A release has the tag "v" and this number.
+pub const VERSION: str = "0.1.0"
+pub const RELEASES_URL: str = "https://api.github.com/repos/smasimar/raid-task-map/releases"
+/// The file of a release that has the program.
+priv const PROGRAM: str = "raid-task-map.exe"
+priv const MOST_BYTES: u64 = 128 * 1024 * 1024
+
+pub struct Release {
+    version: str
+    title: str
+    notes: str
+    /// "2026-12-25"
+    date: str
+    /// The program of this release, or "".
+    url: str
+    size: u64
+    /// SHA-256 in hex, from GitHub.
+    digest: str
+}
+
+/// The finished releases, in the order of GitHub: newest first.
+pub fn read_releases(json: Vec<u8>) -> Vec<Release> fails { std.json.Bad } {
+    let out: Vec<Release> = []
+    let all = std.json.Cursor.new(json)
+    while all.next_elem()? is .Some(r) {
+        if flag(r, "draft") || flag(r, "prerelease") { continue }
+        let one = Release { version: bare(text_of(r, "tag_name")), title: text_of(r, "name"), notes: text_of(r, "body").replace("\r\n", "\n").trim().clone(), date: "", url: "", size: 0, digest: "" }
+        let when = text_of(r, "published_at")
+        if when.len() >= 10 { one.date = when[0..10].clone() }
+        each(r, "assets") { f =>
+            if text_of(f, "name") != PROGRAM { return }
+            one.url = text_of(f, "browser_download_url")
+            one.size = (number_of(f, "size") ?? 0.0).to_u64()
+            one.digest = std.text.ascii_lower_str(text_of(f, "digest")).replace("sha256:", "")
+        }
+        if one.title.is_empty() { one.title = "Version ${one.version}" }
+        out.push(move one)
+    }
+    move out
+}
+
+priv fn bare(tag: str) -> str { if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() } }
+
+/// True when `a` is a later version than `b`: "0.10.0" is later than "0.9.1". A text that is not a
+/// version is never later.
+pub fn later_version(a: str, b: str) -> bool {
+    let x = a.split(".")
+    let y = b.split(".")
+    let n = std.num.max<u64>(x.len(), y.len())
+    let later = false
+    let known = false
+    for i in 0..n {
+        let p = if i < x.len() { std.num.parse_u64(x[i]) catch { _ => return false } } else { 0 }
+        let q = if i < y.len() { std.num.parse_u64(y[i]) catch { _ => return false } } else { 0 }
+        if !known && p != q {
+            known = true
+            later = p > q
+        }
+    }
+    later
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fresh { Idle, Checking, Current, Available, Updating, Updated, Failed }
+
+pub struct Renewal {
+    state: Fresh = .Idle
+    url: str = "https://api.github.com/repos/smasimar/raid-task-map/releases"
+    /// The path of this program.
+    exe: str = ""
+    list: Vec<Release> = []
+    /// The place in `list` of the release to install.
+    next: u64 = 0
+    error: str = ""
+    /// You asked for the update, so a fault must show in the box.
+    asked: bool = false
+    /// The version that you do not want now.
+    later: str = ""
+    /// The box is closed.
+    closed: bool = false
+    notes_open: bool = false
+    restart: bool = false
+}
+
+fn App.ask_releases(mut a: App) {
+    if a.renew.state is .Checking || a.renew.state is .Updating || a.renew.state is .Updated { return }
+    a.renew.state = .Checking
+    a.renew.error = ""
+    a.ask(Job { url: a.renew.url.clone(), want: .Releases })
+}
+
+fn App.hear_releases(mut a: App, list: [Release], why: str) {
+    if !why.is_empty() {
+        a.renew.state = .Failed
+        a.renew.error = "Could not check for updates: $why"
+        a.note("update", a.renew.error.clone(), true)
+        return
+    }
+    a.renew.list = list.to_vec()
+    a.renew.state = .Current
+    if newest_of(list) is .Some(i) {
+        a.renew.next = i
+        a.renew.state = .Available
+        a.note("update", "version ${list[i].version} is available", false)
+    }
+}
+
+/// The place of the latest version that can be installed. `.None`: this program is the newest.
+pub fn newest_of(list: [Release]) -> Option<u64> {
+    let best = VERSION.clone()
+    let at: Option<u64> = .None
+    for i in 0..list.len() {
+        // without the hash the file cannot be checked
+        if list[i].url.is_empty() || list[i].digest.len() != 64 || !later_version(list[i].version, best) { continue }
+        best = list[i].version.clone()
+        at = .Some(i)
+    }
+    at
+}
+
+fn App.install_release(mut a: App) {
+    if !(a.renew.state is .Available) || a.renew.next >= a.renew.list.len() { return }
+    a.renew.state = .Updating
+    a.renew.asked = true
+    a.renew.closed = false
+    let r = a.renew.list[a.renew.next].clone()
+    a.ask(Job { url: r.url.clone(), want: .Install { exe: a.renew.exe.clone(), size: r.size, digest: r.digest.clone() } })
+}
+
+fn App.hear_installed(mut a: App, why: str) {
+    if why.is_empty() {
+        a.renew.state = .Updated
+        a.note("update", "the update is installed", false)
+    } else {
+        a.renew.state = .Failed
+        a.renew.error = "The update failed: $why"
+        a.note("update", a.renew.error.clone(), true)
+    }
+}
+
+/// The box that asks. `.None`: no box.
+pub struct UpdateBox { title: str, text: str, yes: str, no: str }
+
+pub fn App.update_box(a: App) -> Option<UpdateBox> {
+    let r = a.renew
+    match r.state {
+        .Available => {
+            if r.next >= r.list.len() || r.later == r.list[r.next].version { return .None }
+            .Some(UpdateBox { title: "A new version of Raid Task Map is available.", text: "${r.list[r.next].version}: ${r.list[r.next].title}", yes: "Update", no: "Not now" })
+        }
+        .Updating => .Some(UpdateBox { title: "Updating…", text: "Downloading the new version from GitHub.", yes: "", no: "" })
+        .Updated => if r.closed { .None } else { .Some(UpdateBox { title: "The update is installed.", text: "Start the app again to use the new version.", yes: "Restart now", no: "Later" }) }
+        .Failed => if !r.asked || r.closed { .None } else { .Some(UpdateBox { title: "Update", text: r.error.clone(), yes: "", no: "Close" }) }
+        _ => .None
+    }
+}
+
+/// The main button of the box.
+fn App.accept_update(mut a: App) { if a.renew.state is .Updated { a.renew.restart = true } else { a.install_release() } }
+
+fn App.refuse_update(mut a: App) {
+    if a.renew.state is .Available { if a.renew.next < a.renew.list.len() { a.renew.later = a.renew.list[a.renew.next].version.clone() } }
+    else {
+        a.renew.closed = true
+        a.renew.asked = false
+    }
+}
+
+/// The line in Settings.
+pub fn App.update_line(a: App) -> str {
+    let r = a.renew
+    let what = match r.state {
+        .Idle => ""
+        .Checking => "Looking for a new version…"
+        .Current => "You have the newest version."
+        .Available => if r.next < r.list.len() { "Version ${r.list[r.next].version} is available." } else { "" }
+        .Updating => "Updating…"
+        .Updated => "The update is installed. Start the app again."
+        .Failed => r.error.clone()
+    }
+    if what.is_empty() { "Version $VERSION" } else { "Version $VERSION · $what" }
+}
+
+// ---------------------------------------------------------------- network and files
+
+priv fn get_from_github(url: str, most: u64, ms: u64) -> Vec<u8> needs { http.Client } fails { NoFile } {
+    let r = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: ms }).with_max_response_bytes(most)
+    r = r.with_header("User-Agent", "RaidTaskMap-updater") catch { _ => fail NoFile { why: "bad header" } }
+    let got = http.Client.execute(r) catch { e => fail NoFile { why: std.text.show(e) } }
+    if got.status != 200 { fail NoFile { why: "HTTP ${got.status}" } }
+    got.body.clone()
+}
+
+fn load_releases(url: str) -> Loaded needs { http.Client } {
+    let bytes = get_from_github(url, 8 * 1024 * 1024, 20_000) catch { e => return .Releases { list: [], why: e.why.clone() } }
+    let list = read_releases(bytes) catch { _ => return .Releases { list: [], why: "unknown data" } }
+    .Releases { list: move list, why: "" }
+}
+
+pub fn hex_of(bytes: [u8]) -> str {
+    let hex = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2)
+    for b in bytes {
+        out.push_byte(hex.byte((b >> 4).to_u64()))
+        out.push_byte(hex.byte((b & 15).to_u64()))
+    }
+    out.to_str() catch { _ => "" }
+}
+
+/// Says what is wrong with a downloaded program, or "".
+pub fn fault_in(bytes: [u8], size: u64, digest: str) -> str {
+    if bytes.len() != size { return "the file is not complete" }
+    if bytes.len() < 2 || bytes[0] != 'M' || bytes[1] != 'Z' { return "the file is not a program" }
+    let sum = std.crypto.sha256(bytes)
+    if hex_of(sum) != digest { "the file is not the one that GitHub has" } else { "" }
+}
+
+fn install(url: str, exe: str, size: u64, digest: str) -> Loaded needs { http.Client, std.sys.Fs } {
+    if exe.is_empty() { return .Installed { why: "the path of the program is not known" } }
+    let bytes = get_from_github(url, MOST_BYTES, 300_000) catch { e => return .Installed { why: e.why.clone() } }
+    let fault = fault_in(bytes, size, digest)
+    if !fault.is_empty() { return .Installed { why: move fault } }
+    .Installed { why: swap_program(exe, bytes) }
+}
+
+/// Puts the new program in the place of `exe`. After a fault the old one is there again.
+pub fn swap_program(exe: str, bytes: Vec<u8>) -> str needs { std.sys.Fs } {
+    let fresh = "$exe.new"
+    let old = "$exe.old"
+    std.sys.Fs.write(fresh, bytes) catch { e => return "cannot write in the folder of the program: ${std.text.show(e)}" }
+    std.sys.Fs.remove(old) catch { _ => () }
+    std.sys.Fs.rename(exe, old) catch { e => {
+        std.sys.Fs.remove(fresh) catch { _ => () }
+        return "cannot move the old program: ${std.text.show(e)}"
+    } }
+    std.sys.Fs.rename(fresh, exe) catch { e => {
+        std.sys.Fs.rename(old, exe) catch { _ => () }
+        return "cannot put the new program in its place: ${std.text.show(e)}"
+    } }
+    ""
+}

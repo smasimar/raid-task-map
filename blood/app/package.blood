@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "raidmap.main"
     ffi: Ffi {
-        symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW", "OpenClipboard", "EmptyClipboard", "SetClipboardData", "CloseClipboard", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "RtlMoveMemory"]
+        symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW", "OpenClipboard", "EmptyClipboard", "SetClipboardData", "CloseClipboard", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "RtlMoveMemory", "GetModuleFileNameW", "SetCurrentDirectoryW", "MessageBoxW"]
         windows: Link { libs: ["shell32", "advapi32", "user32", "kernel32"] }
     }
     deps: [

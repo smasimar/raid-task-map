@@ -3,7 +3,7 @@
     py -3 blood/release.py <output folder>
 
 1. Checks that app/data.blood has the present maps.json and story_routes.json.
-2. Builds the program with "blood build app --release".
+2. Gets the packages and builds the program with "blood build app --release", in a new store.
 3. Marks it as a window program, so that Windows opens no console with it. Blood 0.0.22 has no
    setting for this: it is one number in the header of the file.
 4. Joins the licenses of Blood and its libraries, which are part of the program, in NOTICES.txt.
@@ -13,11 +13,13 @@ both files, with their names. The program finds the release and checks the file 
 GitHub shows for it.
 """
 import hashlib
+import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import embed
@@ -57,9 +59,17 @@ def main() -> None:
     package = re.search(r'version: "([^"]+)"', (HERE / "app" / "package.blood").read_text(encoding="utf-8")).group(1)
     if version != package:
         sys.exit(f"app/update.blood has version {version}, app/package.blood has {package}")
+    blood = shutil.which("blood")
+    if not blood:
+        sys.exit("The Blood compiler is not in PATH")
     out.mkdir(parents=True, exist_ok=True)
     exe = out / NAME
-    subprocess.run(["blood", "build", "app", "--release", "-o", exe.as_posix()], cwd=HERE, check=True)
+    # a new store each time: a damaged or old one cannot change the release
+    with tempfile.TemporaryDirectory(prefix="raid-task-map-", ignore_cleanup_errors=True) as store:
+        env = {**os.environ, "BLOOD_DB": Path(store).as_posix()}
+        for args in (["pkg", "fetch"], ["build", "app", "--release", "-o", exe.as_posix()]):
+            if subprocess.run([blood, *args], cwd=HERE, env=env).returncode != 0:
+                sys.exit(f"blood {args[0]} failed: no release was made")
     data = bytes(no_console(bytearray(exe.read_bytes())))
     exe.write_bytes(data)
     (out / "NOTICES.txt").write_text(notices(), encoding="utf-8")

@@ -318,7 +318,7 @@ fn id_list(c: std.json.Cursor, key: str, most: u64) -> Option<Vec<str>> {
 }
 
 pub fn answer_post(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, body: Vec<u8>) -> Reply
-    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, Win }
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, Win }
 {
     let c = std.json.Cursor.new(if body.len() == 0 { bytes("{}") } else { body.clone() })
     let kind: Option<std.json.Kind> = try {

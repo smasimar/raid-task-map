@@ -208,7 +208,7 @@ pub fn read_story(editions: Vec<u8>, strings: Vec<u8>) -> Vec<Chapter> fails { s
         let pairs: Vec<Vec<str>> = []
         each(c, "mutuallyExclusiveQuestPairs") { p =>
             let two: Vec<str> = []
-            let both = p.clone()
+            let both = p
             let _ = try { while both.next_elem()? is .Some(e) { two.push(e.as_str()?) } }
             pairs.push(move two)
         }

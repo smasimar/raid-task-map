@@ -17,8 +17,8 @@ serves the same page, `index.html`. The Python app stays the released app until 
 | `update.blood` | Update from GitHub releases | `updater.py` |
 | `windows.blood` | Windows functions: open a page, start a program | |
 
-`mapview` and `mapview-ui` are a map viewer library for Blood. The server does not use them. The full
-desktop app that used them is in the git history, up to commit `ed400e3`.
+The full desktop app and its map viewer library (`mapview`, `mapview-ui`) are in the git history, up to
+commit `ed400e3`.
 
 ## Other devices
 

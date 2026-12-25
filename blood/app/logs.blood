@@ -100,7 +100,6 @@ pub fn EntryReader.feed(mut r: EntryReader, data: [u8]) -> Vec<Entry> {
     r.rest.push_bytes(data[cut..data.len()])
     let all = whole.view_of()
     let from: u64 = 0
-    let last = ""
     for i in 0..all.len() {
         if all[i] != '\n' { continue }
         let end = if i > from && all[i - 1] == '\r' { i - 1 } else { i }
@@ -109,11 +108,9 @@ pub fn EntryReader.feed(mut r: EntryReader, data: [u8]) -> Vec<Entry> {
         if line_head(line) is .Some(head) {
             r.close(mut out)
             r.open = .Some(Entry { time: head.0, text: std.text.from_utf8_lossy(line[head.1..line.len()]), body: "" })
-            last = ""
         } else if line.len() > 0 {
             let text = std.text.from_utf8_lossy(line)
             if text.trim().is_empty() { continue }
-            last = text.clone()
             r.add_body(text)
         }
     }

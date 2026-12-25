@@ -64,7 +64,7 @@ fn with_fields(c: std.json.Cursor, sets: [(str, str)]) -> str {
     let out = "{"
     let first = true
     let _ = try {
-        let all = c.clone()
+        let all = c
         while all.next_field()? is .Some(m) {
             let key = std.text.from_utf8_lossy(m.key_raw)
             let old = true

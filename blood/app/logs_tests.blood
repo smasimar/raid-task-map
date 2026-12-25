@@ -1,4 +1,4 @@
-/// The tests of `tests/test_game_logs.py`. The fixtures are lines of a real session, with the ids
+/// The game logs. The fixtures are lines of a real session, with the ids
 /// masked.
 namespace raidmap
 

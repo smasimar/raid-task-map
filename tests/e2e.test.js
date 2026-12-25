@@ -46,7 +46,7 @@ const mapsEn = { [`${CUST} Name`]: "Customs", [`${WOODS} Name`]: "Woods", ex_pmc
 const progress = { data: { tasksProgress: [{ id: "doneTask", complete: true }], taskObjectivesProgress: [{ id: "o1", complete: false, count: 3 }, { id: "o2", complete: true }], tradersProgress: [{ id: PRAPOR, level: 2, reputation: 0.2 }], displayName: "Tester", playerLevel: 12, pmcFaction: "USEC" }, meta: {} };
 
 const W = "https://wiki.test/wiki/";
-// ending routes for the "skies" chapter, in the form that story.routes() gives
+// ending routes for the "skies" chapter, in the form that blood/embed.py gives
 const storyRoutes = { chapter: "skies", source: { title: "Endings chart", author: "Someone", version: "1.0", url: W + "Endings" }, sections: {
   start: { title: "The case", steps: [
     { kind: "note", text: "Decision: keep the case or not." },
@@ -805,20 +805,20 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   const ubox = d.getElementById("updateBox");
   // patch notes load when the list is opened
   routes["/api/update/notes"] = { notes: [
-    { sha: "c".repeat(40), date: "2026-11-22T10:00:00Z", subject: "Newest change", body: "- detail", installed: false },
-    { sha: "a".repeat(40), date: "2026-11-21T10:00:00Z", subject: "Installed change", body: "", installed: true }] };
+    { sha: "0.2.0", date: "2026-11-22T10:00:00Z", subject: "Newest change", body: "- detail", installed: false },
+    { sha: "0.1.0", date: "2026-11-21T10:00:00Z", subject: "Installed change", body: "", installed: true }] };
   const pn = d.getElementById("patchNotes");
   pn.open = true; pn.dispatchEvent(new w.Event("toggle"));
   await sleep(50);
   assert(text("#notesList .subj").join("|") === "Newest change|Installed change" && text("#notesList .tag").join("|") === "new|installed", "patch notes show the changes and mark the new and the installed one");
   assert(ubox.hidden && d.getElementById("autoUpdate") && d.getElementById("checkUpdate") && d.getElementById("openGithub"), "no question without a new version; Settings has the update options");
-  send({ type: "update", state: "available", local: "a".repeat(40), remote: "b".repeat(40), behind: 2, message: "Add a thing", changed: [], startedAt: 1 });
+  send({ type: "update", state: "available", local: "0.1.0", remote: "0.2.0", message: "Add a thing", startedAt: 1 });
   await sleep(20);
-  assert(!ubox.hidden && ubox.textContent.includes("Add a thing") && ubox.textContent.includes("2 new changes") && d.getElementById("updNow"), "a new version shows the question");
-  assert(d.getElementById("updateStatus").textContent.includes("Version aaaaaaa"), "Settings shows the installed version");
+  assert(!ubox.hidden && ubox.textContent.includes("Add a thing") && d.getElementById("updNow"), "a new version shows the question");
+  assert(d.getElementById("updateStatus").textContent.includes("Version 0.1.0 · Version 0.2.0 is available."), "Settings shows the installed version");
   d.getElementById("updLater").click();
   assert(ubox.hidden, "Not now closes the question");
-  send({ type: "update", state: "updated", local: "b".repeat(40), remote: "b".repeat(40), behind: 0, changed: [], startedAt: 1 });
+  send({ type: "update", state: "updated", local: "0.2.0", remote: "0.2.0", startedAt: 1 });
   await sleep(20);
   assert(!ubox.hidden && d.getElementById("updRestart"), "after the update the page offers a restart");
   d.getElementById("updLater").click();

@@ -5,10 +5,6 @@ node_modules/
 __pycache__/
 state.json
 state.json.tmp
-state.test.json
-state.test.json.tmp
-config.test.json
-config.test.json.tmp
 # crafts and prices from tarkov.dev
 cache/
 # local tool settings

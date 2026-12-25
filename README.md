@@ -41,7 +41,7 @@ Use the app at your own risk.
   installs it. An update keeps your settings and task lists. In Settings you can turn the
   check off, or check at once.
 - **Phone or laptop:** a second device in your home network can show the page, so you can
-  play on one monitor and have the map next to it (not with the Python version, see Setup).
+  play on one monitor and have the map next to it.
 
 ## Screenshots
 
@@ -98,16 +98,11 @@ The device can tick tasks and mark steps, but it cannot change the settings. The
 **New key** button makes a new key, and each device must then type it. The connection is not encrypted, so use this only in a network you
 trust.
 
-### With Python instead of the `.exe`
+### If you used the old Python version
 
-The app also runs as a Python program, without the access for other devices. Install
-[Python 3.9 or later](https://www.python.org/downloads/) (tick "Add python.exe to PATH"), download or
-clone this repository, and run `py raid_task_map.py` in its folder. Ctrl+C stops it. A git
-clone is updated with `git pull`, which the app runs for you; in a ZIP download the app
-replaces the files that changed on GitHub.
-
-To change from Python to the `.exe`, stop the Python app and copy `config.json` and
-`state.json` to the folder of the `.exe`. Do not run both with the same files.
+The Python version has no more updates. Stop it, copy `config.json` and `state.json` from its
+folder to the folder of `raid-task-map.exe`, and start the `.exe`. Your settings and task
+lists are then the same as before.
 
 ## Use
 
@@ -193,8 +188,7 @@ Map markers:
 
 | Problem | Fix |
 | --- | --- |
-| `py` is not recognized | Install Python, or use the `.exe` (see Setup). |
-| "Could not start on port 3000" | Another program uses the port. Run `raid-task-map.exe --port 3005` or `py raid_task_map.py --port 3005` in a terminal. |
+| "Could not start on port 3000" | Another program uses the port. Run `raid-task-map.exe --port 3005` in a terminal. |
 | A phone or laptop cannot open the address | Check that the device is in the same network and that Windows Firewall allows `raid-task-map.exe` in private networks. If Settings shows more than one address, try the others. |
 | The marker does not move | Check that Settings finds the screenshots folder (usually `Documents\Escape From Tarkov\Screenshots`) and that the Map tab shows your map. |
 | The map does not change when a raid loads | Check that Settings finds the logs folder and that "Select the map when a raid loads" is ticked. |
@@ -221,25 +215,20 @@ Map markers:
 
 ## Development
 
-The app is a local server and one page, `index.html`. The server exists twice: the `.exe`, written in
-the programming language [Blood](https://github.com/anomalyco/blood), and the Python program. Both serve
-the same page, so a change of the server must be made in both. [blood/PORT.md](blood/PORT.md) tells how
-to build and test the `.exe`. The commands and files below are for the Python program and the page.
+The app is one page, `index.html`, and a local server, written in the programming language
+[Blood](https://github.com/anomalyco/blood). [blood/README.md](blood/README.md) tells how to build
+and test the server. Python 3 is necessary only for the two build scripts there.
+
+The page has its own tests (Node.js and jsdom):
 
 ```
-py -3 raid_task_map.py --no-browser      start without opening the browser
-py -3 raid_task_map.py --no-update       start without the update check
-py -3 -m unittest discover tests         server and log-reader tests
-cd tests; npm install; npm test          page tests (Node.js and jsdom)
+cd tests; npm install; npm test
 ```
 
 | File | Purpose |
 | --- | --- |
-| `raid_task_map.py` | Local server: page, TarkovTracker proxy, screenshot and log watchers |
-| `game_logs.py` | Game log reader and raid state |
-| `updater.py` | Update check and update from GitHub |
-| `crafts.py` | Crafts and prices from tarkov.dev, saved in `cache/` for 8 hours |
-| `story.py` | Story chapters from TarkovTracker.org with wiki links, saved in `cache/` for a day |
+| `blood/app` | The server: page, TarkovTracker, game logs, screenshots, crafts, story, updates |
+| `blood/embed.py`, `blood/release.py` | Put the page and data into the server; build a release |
 | `story_routes.json` | The four ending routes of The Ticket, written by hand from the Story Endings flowchart |
 | `index.html` | The page: map, task lists, crafts, story, settings |
 | `maps.json` | Map projection settings, from tarkov.dev |

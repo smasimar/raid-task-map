@@ -1,23 +1,24 @@
-# The server in Blood
+# The server
 
-`app` is the server of `raid_task_map.py`, written in Blood. It is one `.exe` that needs no Python and
-serves the same page, `index.html`. Releases have the `.exe`; the Python app also still works.
+`app` is the server of Raid Task Map, written in Blood. The build makes one `.exe` that also contains
+the page, `index.html`.
 
-| File in `app` | Does | From |
-|---|---|---|
-| `run.blood` | Options, start, restart after an update | `raid_task_map.py` |
-| `server.blood` | HTTP server, live events, access of other devices | `raid_task_map.py` |
-| `api.blood` | Answers of `/api/...` | `raid_task_map.py` |
-| `core.blood` | Shared state, changes of the task list, saving | `raid_task_map.py` |
-| `config.blood` | `config.json` and `state.json` | `raid_task_map.py` |
-| `watch.blood`, `logs.blood` | Screenshots and game logs | `raid_task_map.py`, `game_logs.py` |
-| `tracker.blood` | TarkovTracker | `raid_task_map.py` |
-| `crafts.blood`, `story.blood` | Crafts and story chapters | `crafts.py`, `story.py` |
-| `update.blood` | Update from GitHub releases | `updater.py` |
-| `windows.blood` | Windows functions: open a page, start a program | |
+| File in `app` | Does |
+|---|---|
+| `run.blood` | Options, start, restart after an update |
+| `server.blood` | HTTP server, live events, access of other devices |
+| `api.blood` | Answers of `/api/...` |
+| `core.blood` | Shared state, changes of the task list, saving |
+| `config.blood` | `config.json` and `state.json` |
+| `watch.blood`, `shots.blood`, `logs.blood` | Screenshots and game logs |
+| `tracker.blood` | TarkovTracker |
+| `crafts.blood`, `story.blood` | Crafts and story chapters |
+| `update.blood` | Update from GitHub releases |
+| `windows.blood` | Windows functions: open a page, start a program |
+| `json.blood` | Help functions for JSON |
 
-The full desktop app and its map viewer library (`mapview`, `mapview-ui`) are in the git history, up to
-commit `ed400e3`.
+Two earlier versions are in the git history: the Python server (last in the tag `v0.1.0`) and a full
+desktop app with a map viewer library for Blood (commit `ed400e3`).
 
 ## Other devices
 
@@ -32,13 +33,11 @@ off at first.
 - The connection is HTTP, not encrypted. Use it only in a network you trust.
 - The first time, Windows asks about its firewall. Allow private networks.
 
-The Python app does not have this part, so the page hides it there.
-
 ## Files
 
-- `config.json`, `state.json` and `cache/` are in the folder of the `.exe`. The first two have the same
-  format as in the Python app. `--dir FOLDER` uses another folder.
-- Do not run both apps on the same files: each keeps the task list in memory and writes over the
+- `config.json`, `state.json` and `cache/` are in the folder of the `.exe`. `--dir FOLDER`
+  uses another folder.
+- Do not run two copies on the same files: each keeps the task list in memory and writes over the
   changes of the other.
 - A `state.json` that cannot be read is never written over.
 - Blood 0.0.22 cannot put a file into the program. `embed.py` turns `index.html`, `maps.json` and the
@@ -56,8 +55,6 @@ At start (if Settings allow it) the program reads the GitHub releases, and the p
 installs one. The program checks the size and the SHA-256 that GitHub shows for the file, gives the
 running file the name `.exe.old`, and puts the new one in its place. A release with no SHA-256, a draft
 and a pre-release are not offered. The next start removes the old file.
-
-The updater of the Python app follows the branch `main` and does not look at these releases.
 
 ## Commands
 

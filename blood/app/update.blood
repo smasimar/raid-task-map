@@ -84,7 +84,7 @@ pub fn Core.update_json(c: Core) -> str {
     let remote = if r.next is .Some(n) { n.version.clone() } else { "" }
     let title = if r.next is .Some(n) { n.title.clone() } else { "" }
     let local = if r.state == "updated" { remote.clone() } else { VERSION.clone() }
-    "{\"type\":\"update\",\"state\":${quoted(r.state)},\"method\":\"program\",\"local\":${quoted(local)},\"remote\":${text_or_null(remote)},\"message\":${quoted(title)},\"behind\":null,\"changed\":[],\"error\":${quoted(r.error)},\"checked\":${time_or_null(r.checked)},\"startedAt\":${r.started}}"
+    "{\"type\":\"update\",\"state\":${quoted(r.state)},\"local\":${quoted(local)},\"remote\":${text_or_null(remote)},\"message\":${quoted(title)},\"error\":${quoted(r.error)},\"checked\":${time_or_null(r.checked)},\"startedAt\":${r.started}}"
 }
 
 priv fn Core.set_update(mut c: Core, state: str, error: str) {

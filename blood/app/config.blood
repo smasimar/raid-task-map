@@ -1,5 +1,4 @@
-/// The settings and the task list, in the same `config.json` and `state.json` files as the Python
-/// app.
+/// The settings (`config.json`) and the task list (`state.json`).
 namespace raidmap
 
 pub const MODES: [str; 3] = ["regular", "pve", "pvp-season"]
@@ -181,7 +180,7 @@ pub fn read_state(path: str) -> State needs { std.sys.Fs } fails { BadState } {
     std.json.decode_bytes<State>(bytes) catch { _ => fail BadState { why: "$path is not valid, so changes are not saved" } }
 }
 
-/// Reads the file again before the change: the Python app can have changed it.
+/// Reads the file again before the change: another program can have changed it.
 pub fn save_edits(path: str, edits: [Edit]) -> State needs { std.sys.Fs } fails { BadState } {
     let s = read_state(path)?
     for e in edits { s.apply(e) }

@@ -1,4 +1,4 @@
-/// The answers of the server: the same paths and JSON as `raid_task_map.py`.
+/// The answers of the server to `/api/...`, as JSON.
 namespace raidmap
 
 /// Seconds that an answer of `/progress` is used again; the second is for the Refresh button.

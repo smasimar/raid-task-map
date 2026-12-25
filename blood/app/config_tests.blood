@@ -1,4 +1,4 @@
-/// The config and task list tests of `tests/test_server.py`.
+/// The settings and the task list.
 namespace raidmap
 
 test "the token gives the game mode" {
@@ -61,7 +61,7 @@ test "a story step is done or failed, not both" {
     assert s.story_failed.lookup("pve") == .Some([])
 }
 
-test "a state file of the Python app keeps its parts" {
+test "a state file keeps its parts" {
     let text = r#"{"modes":{"pve":{"selected":["a"],"custom":[]}},"migrated":["pve"],"logTime":12.5,"writes":{"pve":{"tasks":{"a":"completed"},"objectives":{},"level":{}}},"story":{"pve":["s"]},"storyFailed":{}}"#
     let s = std.json.decode<State>(text)?
     let back = std.json.encode(s)

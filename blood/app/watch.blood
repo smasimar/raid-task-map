@@ -1,7 +1,7 @@
 /// The work in the background: new screenshots, new log lines, and the changes for TarkovTracker.
 namespace raidmap
 
-/// The Python app can look at the same screenshot before it goes.
+/// Turns before a read screenshot is deleted: the game can still write to the file.
 priv const KEEP_TURNS: u64 = 4
 /// Seconds without a new change before the changes are sent, so fast clicks make one write.
 priv const WRITE_DELAY: f64 = 3.0

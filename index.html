@@ -2292,7 +2292,7 @@ function fillSettings() {
   $("autoMap").checked = store.get("autoMap", true);
   $("autoView").checked = store.get("autoView", true);
 }
-// The part about other devices. Only the program for Windows has it, and only for the browser on the PC.
+// The part about other devices. Only the browser on the PC has it.
 function fillLan() {
   const lan = S.cfg?.lan;
   $("app").classList.toggle("remote", !!S.cfg?.remote);
@@ -2334,7 +2334,7 @@ async function applyConfig(cfg) {
 
 // ------------------------------------------------------------------ story
 // The story chapters come from TarkovTracker.org through the local server, which saves them for a
-// day and finds the wiki section of each step (story.py). The game logs do not show story progress,
+// day and finds the wiki section of each step. The game logs do not show story progress,
 // so you tick the steps here. The server keeps the ticks of each game mode in state.json.
 async function loadStory(force) {
   const m = S.mode;
@@ -2534,7 +2534,7 @@ $("storyList").addEventListener("click", (e) => {
 // are not in the cost. Fuel and the time of the station are not in the cost.
 const ROUBLES = "5449016a4bdc2d6f028b456f";
 // The local server downloads the files, keeps only the prices of the craft items, and saves the
-// result for 8 hours (crafts.py), so a reload of the page does not download them again. The
+// result for 8 hours, so a reload of the page does not download them again. The
 // Flea prices row of the Settings tab shows the saved data and can start a new download.
 async function loadCrafts(force) {
   const m = S.mode;
@@ -2672,7 +2672,6 @@ function populateMapSelect() {
 // ------------------------------------------------------------------ updates from GitHub
 // The helper looks for a newer version when it starts (if Settings allow it) or when you click
 // "Check for updates". The page asks before it installs anything.
-const shortSha = (v) => (v ? (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : String(v)) : "unknown");   // a commit, or a version
 function onUpdate(st) {
   if (!st || !st.state) return;
   const before = S.update;
@@ -2681,9 +2680,8 @@ function onUpdate(st) {
   if (S.cfg?.remote) return;   // the PC asks
   const box = $("updateBox");
   const ask = st.state === "available" && S.updateDismissed !== st.remote;
-  const news = st.behind ? `${st.behind} new ${st.behind === 1 ? "change" : "changes"}` : st.changed?.length ? `${st.changed.length} changed ${st.changed.length === 1 ? "file" : "files"}` : "";
   if (ask) {
-    box.innerHTML = `<b>A new version of Raid Task Map is available.</b><div class="msg">${esc(st.message || "")}${news ? ` <span>(${esc(news)})</span>` : ""}</div>
+    box.innerHTML = `<b>A new version of Raid Task Map is available.</b><div class="msg">${esc(st.message || "")}</div>
       <div class="row"><button type="button" id="updLater">Not now</button><button type="button" id="updNow">Update</button></div>`;
     $("updLater").onclick = () => { S.updateDismissed = st.remote; onUpdate(st); };
     $("updNow").onclick = () => { S.updateAsked = true; postJSON("/api/update/apply", {}); };
@@ -2701,12 +2699,12 @@ function onUpdate(st) {
   box.hidden = !(ask || st.state === "updating" || st.state === "updated" || (st.state === "error" && S.updateAsked));
   const line = {
     idle: "", checking: "Looking for a new version…", current: "You have the newest version.",
-    available: `A new version is available${news ? ` (${news})` : ""}.`, updating: "Updating…",
+    available: "Version " + st.remote + " is available.", updating: "Updating…",
     updated: "The update is installed. Start the app again.", error: st.error || "Could not check for updates.",
   }[st.state] ?? "";
-  $("updateStatus").innerHTML = `Version ${esc(shortSha(st.local))}${line ? ` · ${st.state === "error" ? `<span class="bad">${esc(line)}</span>` : esc(line)}` : ""}`;
+  $("updateStatus").innerHTML = `Version ${esc(st.local)}${line ? ` · ${st.state === "error" ? `<span class="bad">${esc(line)}</span>` : esc(line)}` : ""}`;
 }
-// patch notes: the newest changes on GitHub, loaded when the list is opened
+// patch notes: the newest releases on GitHub, loaded when the list is opened
 async function loadNotes() {
   const box = $("notesList");
   box.textContent = "Loading…";
@@ -2717,7 +2715,7 @@ async function loadNotes() {
     const seen = body.notes.findIndex((n) => n.installed);
     box.innerHTML = body.notes.map((n, i) => `<div class="note"><span class="when">${esc((n.date || "").slice(0, 10))}</span><span class="subj">${esc(n.subject)}</span>`
       + (n.installed === false ? `<span class="tag" title="Not installed yet">new</span>` : i === seen ? `<span class="tag now" title="The version you have">installed</span>` : "")
-      + (n.body ? `<div class="body">${esc(n.body)}</div>` : "") + `</div>`).join("") || "No changes found.";
+      + (n.body ? `<div class="body">${esc(n.body)}</div>` : "") + `</div>`).join("") || "No releases found.";
     S.notesLoaded = true;
   } catch (e) {
     box.innerHTML = `<span class="bad">${esc(e.message)}</span>`;

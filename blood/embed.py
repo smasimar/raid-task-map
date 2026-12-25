@@ -6,14 +6,11 @@ Blood 0.0.22 cannot take a file into a program by itself. release.py runs this; 
 before `blood build` or `blood test`. Git ignores the output.
 """
 import json
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 OUT = HERE / "app" / "data.blood"
-sys.path.insert(0, str(APP))
-import story  # noqa: E402
 
 
 def raw(text: str) -> str:
@@ -23,6 +20,25 @@ def raw(text: str) -> str:
 
 def compact(obj) -> str:
     return raw(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+
+
+def routes() -> dict:
+    """The ending routes of The Ticket, made ready for the page. Each step that can be marked gets
+    "mark": the id that its done or failed mark uses, which is the TarkovTracker step id for a step
+    with "ref"."""
+    data = json.loads((APP / "story_routes.json").read_text(encoding="utf-8"))
+    steps = [st for sec in data["sections"].values() for st in sec["steps"]]
+    for st in steps:
+        if st.get("escape"):
+            st["text"] = data["escapeText"]
+        if st.get("kind") != "note":
+            st["mark"] = st.get("ref") or st["id"]
+        assert st["text"], f"a step has no text: {st}"
+    ids = [st["id"] for st in steps if "id" in st]
+    assert len(ids) == len(set(ids)), "two steps have the same id"
+    for r in data["routes"]:
+        assert all(s in data["sections"] for s in r["sections"]), f"route {r['id']} has an unknown section"
+    return data
 
 
 def source() -> str:
@@ -38,7 +54,7 @@ pub const DATA_PAGE: str = {raw(page)}
 pub const DATA_MAPS: str = {compact(maps)}
 
 /// The ending routes of story_routes.json, in the form of `/api/story`.
-pub const DATA_ROUTES: str = {compact(story.routes())}
+pub const DATA_ROUTES: str = {compact(routes())}
 '''
 
 

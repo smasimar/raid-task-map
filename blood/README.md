@@ -20,6 +20,15 @@ the page, `index.html`.
 | `windows.blood` | Windows functions: open a page, start a program |
 | `json.blood` | Help functions for JSON |
 
+Other files in the repository:
+
+| File | Purpose |
+|---|---|
+| `index.html` | The page: map, task lists, crafts, story |
+| `maps.json` | Map projection settings, from tarkov.dev |
+| `story_routes.json` | The four ending routes of The Ticket, written by hand from the Story Endings flowchart |
+| `tests` | Tests of the page; `tests/fixtures` has log lines from a real game session, IDs and addresses masked |
+
 Two earlier versions are in the git history: the Python server (last in the tag `v0.1.0`) and a full
 desktop app with a map viewer library for Blood (commit `ed400e3`).
 
@@ -75,6 +84,12 @@ raidmap --help
 ```
 
 `--no-window` runs only the server, and `--no-browser` does not open the page.
+
+The page has its own tests (Node.js and jsdom). Run them in the main folder:
+
+```
+cd tests; npm install; npm test
+```
 
 For tests, `--tracker http://127.0.0.1:PORT` and `--updates http://127.0.0.1:PORT/list` use stand-ins
 for TarkovTracker and the GitHub releases. Use a test token and `--dir` with a test folder.

@@ -19,6 +19,8 @@ pub struct Step {
     items: Vec<str>
     /// A hand-over step with the found-in-raid condition in it: the task has no "find" step for it.
     fir_give: bool = false
+    /// It places, marks with or uses an item of a special slot.
+    tool: bool = false
     /// Ids of the maps that the data names for the step.
     maps: Vec<str>
     zones: Vec<Zone>
@@ -44,6 +46,8 @@ pub struct Task {
     unlocks: Vec<str>
     steps: Vec<Step>
     keys: Vec<Vec<str>>
+    /// The map of each group in `keys`.
+    key_maps: Vec<str>
     /// The maps of the atlas with a part of this task.
     places: Vec<u64>
 }
@@ -165,6 +169,12 @@ priv fn read_step(o: std.json.Cursor, en: Map<str, str>) -> Step {
         spots.push(ItemSpots { map: text_of(l, "map"), at: move at })
     }
     let kind = text_of(o, "type")
+    let tool = false
+    if kind == "mark" || kind == "plantItem" || kind == "useItem" {
+        tool = is_special(text_of(o, "markerItem"))
+        for i in texts_of(o, "items") { if is_special(i) { tool = true } }
+        for i in texts_of(o, "useAny") { if is_special(i) { tool = true } }
+    }
     Step {
         id: text_of(o, "id"), text: word(en, text_of(o, "description"), kind)
         kind: move kind
@@ -172,7 +182,7 @@ priv fn read_step(o: std.json.Cursor, en: Map<str, str>) -> Step {
         count: (number_of(o, "count") ?? 1.0).to_u64()
         in_raid: o.bool_or("foundInRaid", false) catch { _ => false }
         items: texts_of(o, "items"), maps: texts_of(o, "maps")
-        zones: move zones, spots: move spots, keys: key_groups(o)
+        tool, zones: move zones, spots: move spots, keys: key_groups(o)
     }
 }
 
@@ -184,7 +194,11 @@ priv fn read_task(t: std.json.Cursor, en: Map<str, str>) -> Task {
     let steps: Vec<Step> = []
     each(t, "objectives") { o => steps.push(read_step(o, en)) }
     let keys: Vec<Vec<str>> = []
-    each(t, "neededKeys") { g => keys.push(texts_of(g, "keys")) }
+    let key_maps: Vec<str> = []
+    each(t, "neededKeys") { g =>
+        keys.push(texts_of(g, "keys"))
+        key_maps.push(text_of(g, "map"))
+    }
     let unlocks: Vec<str> = []
     if child_of(t, "finishRewards") is .Some(r) { unlocks = texts_of(r, "traderUnlock") }
     Task {
@@ -192,7 +206,7 @@ priv fn read_task(t: std.json.Cursor, en: Map<str, str>) -> Task {
         trader: text_of(t, "trader"), wiki: text_of(t, "wikiLink")
         level: (number_of(t, "minPlayerLevel") ?? 0.0).to_u64(), faction: text_of(t, "factionName"), map: text_of(t, "map")
         trader_needs: move trader_needs, needs: needs_of(t, "taskRequirements"), fails: needs_of(t, "failConditions")
-        unlocks: move unlocks, steps: move steps, keys: move keys, places: []
+        unlocks: move unlocks, steps: move steps, keys: move keys, key_maps: move key_maps, places: []
     }
 }
 
@@ -363,8 +377,18 @@ priv fn TaskBook.drop_old_maps(mut b: TaskBook, i: u64) {
         dropped = true
     }
     if dropped {
-        let keys = b.keys_on(b.tasks[i].keys, b.places_of(b.tasks[i]))
+        let on = b.places_of(b.tasks[i])
+        let keys: Vec<Vec<str>> = []
+        let maps: Vec<str> = []
+        for n in 0..b.tasks[i].keys.len() {
+            let one: [Vec<str>; 1] = [b.tasks[i].keys[n].clone()]
+            for g in b.keys_on(one, on) {
+                keys.push(g.clone())
+                maps.push(b.tasks[i].key_maps[n].clone())
+            }
+        }
         b.tasks[i].keys = move keys
+        b.tasks[i].key_maps = move maps
     }
 }
 
@@ -447,6 +471,27 @@ pub fn TaskBook.key_text(b: TaskBook, groups: [Vec<str>], on: [u64]) -> str {
         out.push(door)
     }
     out
+}
+
+pub fn TaskBook.item_short(b: TaskBook, id: str, other: str) -> str {
+    b.items.lookup("$id ShortName") ?? b.items.lookup("$id Name") ?? other.clone()
+}
+
+pub fn TaskBook.item_name(b: TaskBook, id: str, other: str) -> str { b.items.lookup("$id Name") ?? other.clone() }
+
+/// The keys for a step on the open map `g`. Keys that open nothing there are left out.
+pub fn TaskBook.keys_here(b: TaskBook, groups: [Vec<str>], g: u64, full: bool) -> str {
+    let doors: Vec<str> = []
+    for group in groups {
+        let names: Vec<str> = []
+        for k in group {
+            if !b.has_lock(k, [g]) { continue }
+            let name = if full { b.item_name(k, "a key") } else { b.item_short(k, "a key") }
+            if !has(names, name) { names.push(move name) }
+        }
+        if names.len() > 0 { doors.push(joined_with(names, " or ")) }
+    }
+    joined_with(doors, ", ")
 }
 
 /// The maps of a task: "Customs / Woods".

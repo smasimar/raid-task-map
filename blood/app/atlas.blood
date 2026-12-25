@@ -6,6 +6,9 @@ pub struct Part { low: f64, high: f64, boxes: Vec<(mapview.Pt, mapview.Pt)> }
 
 pub struct Floor { name: str, svg_layer: str, tiles: str, parts: Vec<Part> }
 
+/// The name of a place on the map.
+pub struct Landmark { text: str, at: mapview.Pt, size: f64 }
+
 pub struct MapInfo {
     key: str
     /// Other maps of the game that use the same drawing.
@@ -23,6 +26,7 @@ pub struct MapInfo {
     min_zoom: i64
     max_zoom: i64
     floors: Vec<Floor>
+    landmarks: Vec<Landmark>
 }
 
 /// "streets-of-tarkov" -> "Streets of Tarkov".
@@ -99,6 +103,16 @@ pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
             let names = found
             while names.next_elem()? is .Some(n) { alt.push(n.as_str()?) }
         }
+        let landmarks: Vec<Landmark> = []
+        if m.opt_field("labels")? is .Some(found) {
+            let labels = found
+            while labels.next_elem()? is .Some(l) {
+                landmarks.push(Landmark {
+                    text: l.str_or("text", "")?, at: point(l.field("position")?)?
+                    size: l.f64_or("size", 100.0)?
+                })
+            }
+        }
         out.push(MapInfo {
             key: m.field("key")?.as_str()?
             projection, area, svg_area
@@ -111,32 +125,8 @@ pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
             min_zoom: m.i64_or("minZoom", 0)?
             max_zoom: m.i64_or("maxZoom", 6)?
             floors: move floors
+            landmarks: move landmarks
         })
-    }
-    move out
-}
-
-pub struct Extract { name: str, faction: str, at: mapview.Pt, height: f64 }
-
-/// The extracts of the map `key`, with their English names.
-pub fn read_extracts(maps: [u8], names: [u8], key: str) -> Vec<Extract> fails { std.json.Bad } {
-    let out: Vec<Extract> = []
-    let text = std.json.Cursor.new(names).field("data")?
-    let all = std.json.Cursor.new(maps).field("data")?.field("maps")?
-    while all.next_field()? is .Some(f) {
-        let m = f.value
-        if m.str_or("normalizedName", "")? != key { continue }
-        let list = m.field("extracts")?
-        while list.next_elem()? is .Some(e) {
-            let id = e.str_or("name", "")?
-            let p = e.field("position")?
-            out.push(Extract {
-                name: text.str_or(id, id)?
-                faction: e.str_or("faction", "")?
-                at: mapview.Pt { x: p.field("x")?.as_f64()?, y: p.field("z")?.as_f64()? }
-                height: p.field("y")?.as_f64()?
-            })
-        }
     }
     move out
 }

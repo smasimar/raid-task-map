@@ -10,6 +10,8 @@ pub enum Touch {
     Up { at: Pt }
     /// The system took the pointer away.
     Cancel
+    /// The pointer went out of the view with no button down.
+    Leave
     /// `steps` zoom levels, in is positive.
     Wheel { at: Pt, steps: f64 }
 }
@@ -45,6 +47,7 @@ pub fn Hand.apply(mut h: Hand, mut cam: Camera, t: Touch) -> Option<Pt> {
             if click { return .Some(at) }
         }
         .Cancel => h = Hand {}
+        .Leave => ()
         .Wheel { at, steps } => cam.zoom_by(steps, at)
     }
     .None

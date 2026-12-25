@@ -66,10 +66,10 @@ test "which tasks you can take" {
     p.level = 5
     // Follow Up needs an active Checking, and that needs a completed Debut
     assert available(b, p) == [true, false, false, true, false, false]
-    p.tasks.insert("debut", Mark { complete: true, failed: false, invalid: false })
+    p.tasks.insert("debut", TaskMark { complete: true, failed: false, invalid: false })
     assert available(b, p) == [false, true, false, true, false, true]
-    p.tasks.insert("meet", Mark { complete: true, failed: false, invalid: false })
-    p.tasks.insert("check", Mark { complete: false, failed: true, invalid: false })
+    p.tasks.insert("meet", TaskMark { complete: true, failed: false, invalid: false })
+    p.tasks.insert("check", TaskMark { complete: false, failed: true, invalid: false })
     p.level = 40
     assert available(b, p) == [false, false, true, false, true, false]
 }
@@ -96,7 +96,7 @@ test "the lines of a trader, filters and orders" {
     assert by_status[0].group == "In progress"
     assert details(b, m, 5, false) == "after: Checking"
     let p = Progress.new()
-    p.tasks.insert("debut", Mark { complete: true, failed: false, invalid: false })
+    p.tasks.insert("debut", TaskMark { complete: true, failed: false, invalid: false })
     m.progress = .Some(move p)
     assert names(b, rows_of(b, m, Filter { who: "P" })) == "Checking,Follow Up,Meet Jaeger,Endgame"
 }
@@ -244,7 +244,8 @@ test "the list follows the mode of the game when there is a token for it" {
     app.take(.Game { mode: "regular", raid: Raid {} })
     assert app.desk.mode == "regular"
     assert app.desk.book.tasks.len() == 0
-    assert app.outbox.len() == 1
+    // the tasks and the things of the map
+    assert app.outbox.len() == 2
     // the tasks of the other mode arrive late
     app.take(.Tasks { book: book()? })
     assert app.desk.book.tasks.len() == 0

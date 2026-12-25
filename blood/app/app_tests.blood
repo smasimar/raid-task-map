@@ -10,8 +10,10 @@ priv fn at_start() -> App fails { std.json.Bad } {
     let app = App.new(read_atlas(std.bytes.of_str(MAPS))?, 780.0, 800.0)
     app.tab = .Map
     app.open_map(0)
-    let list: Vec<Extract> = [Extract { name: "Gate", faction: "pmc", at: mapview.Pt { x: 50.0, y: -50.0 }, height: 0.0 }]
-    app.take(.Extracts { map: "streets-of-tarkov", list: move list })
+    let things = Things.new()
+    things.exits.push(Exit { id: "g", name: "Gate", faction: "pmc", at: Spot3 { x: 50.0, y: 0.0, z: -50.0 }, outline: [], item: "", count: 1 })
+    app.take(.Things { mode: "regular", map: "streets-of-tarkov", things: move things })
+    app.settle()
     app
 }
 
@@ -43,7 +45,7 @@ test "a drag that starts on a marker moves the map" {
     assert app.cam.at.x > from
     w.input_with(mut app, .Up { x: 500.0, y: 400.0 }, draw, on)
     assert !app.hand.held
-    assert app.picked is .None
+    assert app.hover is .None
 }
 
 test "a drag outside the map continues and its release ends it" {
@@ -59,12 +61,13 @@ test "a drag outside the map continues and its release ends it" {
 test "a click on a marker picks it and a click beside it lets go" {
     let app = at_start()?
     let w = frame(app)
+    w.input_with(mut app, .Move { x: 612.0, y: 401.0 }, draw, on)
     w.input_with(mut app, .Down { x: 612.0, y: 401.0 }, draw, on)
     w.input_with(mut app, .Up { x: 612.0, y: 401.0 }, draw, on)
-    assert app.picked == .Some(0)
+    assert app.hover == .Some(0)
     w.input_with(mut app, .Down { x: 400.0, y: 200.0 }, draw, on)
     w.input_with(mut app, .Up { x: 400.0, y: 200.0 }, draw, on)
-    assert app.picked is .None
+    assert app.hover is .None
 }
 
 test "the wheel zooms in and out over the map" {
@@ -83,7 +86,7 @@ test "an open floor asks for its layer and a late answer for another map is drop
     app.open_floor(.Some(0))
     assert app.outbox.len() == 1
     app.open_map(1)
-    app.take(.Extracts { map: "streets-of-tarkov", list: [] })
+    app.take(.Things { mode: "regular", map: "streets-of-tarkov", things: Things.new() })
     let doc = mapview.Vector.parse(r#"<svg viewBox="0 0 9 9"></svg>"#, [])?
     app.take(.Svg { slot: "streets-of-tarkov", doc: move doc })
     assert app.base_doc is .None
@@ -170,4 +173,47 @@ test "a screenshot puts you on the map, on the right floor" {
     assert kept.map == "streets-of-tarkov"
     // a floor part with no boxes counts for all of the map
     assert app.atlas[0].floor_at(1.0, 8.5, 0.0) == .Some(0)
+}
+
+test "the pointer on a mark shows its text and a click opens its floor" {
+    let app = at_start()?
+    app.marks[0].floor = .Some(0)
+    let w = frame(app)
+    w.input_with(mut app, .Move { x: 611.0, y: 402.0 }, draw, on)
+    assert app.hover == .Some(0)
+    assert app.floor is .None
+    w.input_with(mut app, .Move { x: 400.0, y: 300.0 }, draw, on)
+    assert app.hover is .None
+    w.input_with(mut app, .Down { x: 611.0, y: 402.0 }, draw, on)
+    w.input_with(mut app, .Up { x: 611.0, y: 402.0 }, draw, on)
+    assert app.floor == .Some(0)
+}
+
+test "a raid opens the Map tab and the Tasks tab comes back later" {
+    let app = with_places()?
+    app.tab = .Tasks
+    let _ = app.tick(100.0)
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Loading, scene: "maps/dark.bundle" } })
+    assert app.tab is .Map
+    app.take(.Game { mode: "pve", raid: Raid {} })
+    let _ = app.tick(105.0)
+    assert app.tab is .Map
+    // a transit: the next map loads
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Loading, location: "TarkovStreets" } })
+    let _ = app.tick(120.0)
+    assert app.tab is .Map
+    app.take(.Game { mode: "pve", raid: Raid {} })
+    let _ = app.tick(129.0)
+    assert app.tab is .Tasks
+}
+
+test "M makes the mini view and Escape ends it" {
+    let app = at_start()?
+    let w = frame(app)
+    w.input_with(mut app, .Key { key: .Char { ch: 109 } }, draw, on)
+    assert app.mini
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, draw)
+    w.input_with(mut app, .Key { key: .Escape }, draw, on)
+    assert !app.mini
 }

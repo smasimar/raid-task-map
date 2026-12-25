@@ -1,7 +1,7 @@
 /// Your progress on TarkovTracker, and which tasks you can take with it.
 namespace raidmap
 
-pub struct Mark { complete: bool, failed: bool, invalid: bool }
+pub struct TaskMark { complete: bool, failed: bool, invalid: bool }
 pub struct StepMark { complete: bool, count: u64 }
 pub struct Standing { level: f64, reputation: f64 }
 
@@ -9,7 +9,7 @@ pub struct Progress {
     name: str = ""
     level: u64 = 1
     faction: str = "USEC"
-    tasks: Map<str, Mark>
+    tasks: Map<str, TaskMark>
     steps: Map<str, StepMark>
     traders: Map<str, Standing>
 }
@@ -25,7 +25,7 @@ pub fn read_progress(json: [u8]) -> Progress fails { std.json.Bad } {
     let faction = text_of(d, "pmcFaction")
     if !faction.is_empty() { p.faction = move faction }
     each(d, "tasksProgress") { t =>
-        p.tasks.insert(text_of(t, "id"), Mark { complete: flag(t, "complete"), failed: flag(t, "failed"), invalid: flag(t, "invalid") })
+        p.tasks.insert(text_of(t, "id"), TaskMark { complete: flag(t, "complete"), failed: flag(t, "failed"), invalid: flag(t, "invalid") })
     }
     each(d, "taskObjectivesProgress") { s =>
         p.steps.insert(text_of(s, "id"), StepMark { complete: flag(s, "complete"), count: (number_of(s, "count") ?? 0.0).to_u64() })

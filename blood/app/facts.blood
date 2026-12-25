@@ -1,0 +1,167 @@
+/// Facts that tarkov.dev does not have, or has wrong.
+namespace raidmap
+
+/// The floor of a task step from the wiki, where the height of the tarkov.dev position puts it on the
+/// wrong floor: the floor heights of a map do not fit all its buildings. Step id, the heights that it
+/// is for, and the floor. `docs/task-floors.md` has all steps and the wiki text for each fix.
+priv const FLOOR_FIXES: [(str, f64, f64, str); 39] = [
+    ("64f5aac4b63b74469b6c14c7", -9999.0, 9999.0, "2nd Floor"),   // Glory to CPSU
+    ("64f5b876a2a5bb727b61c5ad", -9999.0, 9999.0, "2nd Floor"),   // Glory to CPSU
+    ("6a26943d55478d73e6b4fadf", -9999.0, 9999.0, "2nd Floor"),   // Glory to CPSU
+    ("63a7db4a3e491955e65fb88b", -9999.0, 9999.0, "2nd Floor"),   // Glory to CPSU - Part 1
+    ("6679884cef969161e3e9d64d", -2.0, 99.0, "2nd Floor"),   // Key to the City
+    ("64f6a9e6dd44b6417729b535", 0.0, 8.0, "2nd Floor"),   // Beyond the Red Meat
+    ("64f6a9e6dd44b6417729b535", 8.0, 99.0, "3rd Floor"),   // Beyond the Red Meat
+    ("638fd070202cd55bee01ca11", -9999.0, 9999.0, "2nd Floor"),   // Audit
+    ("63a7d8665199ab1f7d4a7747", -9999.0, 9999.0, "2nd Floor"),   // Watching You
+    ("639136fa9444fb141f4e6eef", -9999.0, 9999.0, "2nd Floor"),   // Watching You
+    ("6a5a95f70cfa2d5efcf39d77", -9999.0, 9999.0, "2nd Floor"),   // House Arrest
+    ("63a7cd3aee7b4d0d5507baee", -9999.0, 9999.0, "2nd Floor"),   // Debtor
+    ("63a7d767f32fa1316250c3da", -9999.0, 9999.0, "3rd Floor"),   // House Arrest
+    ("63a7dbc31943b749b5021ec3", -9999.0, 9999.0, "2nd Floor"),   // House Arrest - Part 2
+    ("6a5a9710671cbfe928bbfde2", -9999.0, 9999.0, "2nd Floor"),   // Debtor
+    ("639135534b15ca31f76bc318", -9999.0, 9999.0, "2nd Floor"),   // Your Car Needs a Service
+    ("63a7d8f404d3dc28a52a2104", -9999.0, 9999.0, "4th Floor"),   // Audiophile
+    ("639135bbc115f907b14700a7", -9999.0, 9999.0, "4th Floor"),   // Audiophile
+    ("63a7da6f5199ab1f7d4a774a", -9999.0, 9999.0, "4th Floor"),   // Ballet Lover
+    ("63a7d315f32fa1316250c3d2", 12.0, 13.5, "4th Floor"),   // Spotter
+    ("639c39807c1532d85b0162a9", -9999.0, 9999.0, "4th Floor"),   // Spotter
+    ("63a7d2acee7b4d0d5507baf2", -9999.0, 9999.0, "3rd Floor"),   // Spotter
+    ("639c359f0a20a7001f00c7a8", -9999.0, 9999.0, "3rd Floor"),   // Spotter
+    ("63a7d6d61f06d111271f5aeb", -9999.0, 9999.0, "3rd Floor"),   // Broadcast - Part 4
+    ("64ee9df4496db64f9b7a4433", -9999.0, 9999.0, "4th Floor"),   // The Door
+    ("64ee9df4496db64f9b7a4435", -9999.0, 9999.0, "4th Floor"),   // The Door
+    ("64eea6059878a0569d6ec98b", -9999.0, 9999.0, "4th Floor"),   // The Door
+    ("64f731fa39e45b527a7c4300", -9999.0, 9999.0, "2nd Floor"),   // Pets Won't Need It
+    ("64f732240e186112c4455d84", -9999.0, 9999.0, "2nd Floor"),   // Pets Won't Need It
+    ("66d9cbb67b491f9d5304f6ea", -9999.0, 9999.0, "2nd Floor"),   // Is This a Reference?
+    ("6581676e7a18ff402fd23e68", -9999.0, 9999.0, "2nd Floor"),   // Properties All Around
+    ("675c37d2da4b531ba8daaadd", -9999.0, 9999.0, "2nd Floor"),   // Private Club
+    ("675c0444db2b69f48942f37c", 4.0, 7.0, "2nd Floor"),   // Abandoned Cargo
+    ("6a574ff78f1b3fc8bdbb8755", -9999.0, 9999.0, "2nd Floor"),   // Abandoned Cargo
+    ("675c04b3fc6b273a36ed294a", -9999.0, 9999.0, "2nd Floor"),   // Shipment Tracking
+    ("66dad1dbb16caebe0e214d89", -9999.0, 9999.0, "3rd Floor"),   // Is This a Reference?
+    ("6740a202086cf3dbf687279a", -59.0, -50.0, "2nd Floor"),   // Forge a Friendship
+    ("5edabb0b0c502106f869bc03", -9999.0, 9999.0, "2nd Floor"),   // Tarkov-Style Diplomacy
+    ("5edabbff0880da21347b382b", -9999.0, 9999.0, "2nd Floor"),   // Tarkov-Style Diplomacy
+]
+
+/// The right floor of the position of a step, or an empty text when its height is enough.
+pub fn fixed_floor(step: str, height: f64) -> str {
+    for f in FLOOR_FIXES { if f.0 == step && height >= f.1 && height < f.2 { return f.3.clone() } }
+    ""
+}
+
+/// Items of the special slots (marker, jammer, camera, multitool, flares, ...). tarkov.dev gives them
+/// a type in its item data, which is too large to load.
+priv const SPECIAL_ITEMS: [str; 45] = [
+    "544fb5454bdc2df8738b456a", "574eb85c245977648157eec3", "5798a2832459774b53341029", "5900b89686f7744e704a8747",
+    "5991b51486f77447b112d44f", "5a8036fb86f77407252ddc02", "5a80a29286f7742b25692012", "5ac78a9b86f7741cca0bbd8d",
+    "5b4391a586f7745321235ab2", "5be4038986f774527d3fae60", "5c12688486f77426843c7d32", "5d02778e86f774203e7dedbe",
+    "5d02797c86f774203f38e30a", "5f4f9eb969cdc30ff33f09db", "61605e13ffa6e502ac5e7eef", "620109578d82e67e7911abf2",
+    "6217726288ed9f0845317459", "62178be9d0050232da3485d9", "62178c4d4ecf221597654e3d", "624c0b3340357b5f566e8766",
+    "62e910aaf957f2915e0a5e36", "64d0b40fbe2eed70e254e2d4", "6526909b539ee574cb624991", "65ddcc9cfa85b9f17d0dfb07",
+    "6655e35b6bc645cb7b059912", "666b11055a706400b717cfa5", "66d98233302686954b0c6f81", "66d9f1abb16d9aacf5068468",
+    "675ea3d6312c0a5c4e04e317", "678fa929819ddc4c350c0317", "67ab3d4b83869afd170fdd3f", "67bdea8667098e658f064695",
+    "67bdf04d66ca1d79a2024637", "67c033fd0610e91bea056998", "67c04a6f9152fbdfa306cc66", "67c04dac9320f644db06f45c",
+    "67d2c2aec4d4d19af00f9ba8", "6819f8df28294ec0730db6b4", "68cc09872bdcc15c010c2668", "68d152b9915f131d4e05ee6c",
+    "68e63a53371639e1e4004b6e", "68f213f8ea61d1803707cf7a", "68fa8e253666e2fd5b00a626", "69a0174087a75d2cbd0842e8",
+    "6a8c4c7999baf8bd5802f7fe",
+]
+
+pub fn is_special(item: str) -> bool {
+    for s in SPECIAL_ITEMS { if s == item { return true } }
+    false
+}
+
+/// The names of the battle pass documents, for when the item data does not have them.
+priv const DOCUMENTS_BP: [(str, str); 8] = [
+    ("6a31807f17005505b70d5827", "Financial documents"),
+    ("6a3181f178450ec91c0ea1aa", "Project documentation"),
+    ("6a31824878450ec91c0ea1ae", "Blueprints and technical documentation"),
+    ("6a31828557705071410ca00e", "Test documentation"),
+    ("6a3182b72fd891345e047eef", "User documentation"),
+    ("6a3182dc6cd8de21cf0a3a7d", "Medical documents"),
+    ("6a31830dde69ceafd805afa0", "Technical documentation"),
+    ("6a3183258f113efdb7093622", "Classified documents"),
+]
+
+pub fn is_document(item: str) -> bool {
+    for d in DOCUMENTS_BP { if d.0 == item { return true } }
+    false
+}
+
+pub fn document_name(item: str) -> str {
+    for d in DOCUMENTS_BP { if d.0 == item { return d.1.clone() } }
+    ""
+}
+
+// ---------------------------------------------------------------- extracts
+
+/// Rules of extracts that are not in the data. tarkov.dev has the item to pay or to carry.
+priv const EXIT_NEEDS: [(str, str); 15] = [
+    ("EXFIL_vent", "no backpack"), ("Hole Exfill", "no backpack"), ("lab_Vent", "no backpack"),
+    ("ZB-014", "ZB-014 key"), ("Cellars", "Factory emergency exit key"), ("Gate 0", "Factory emergency exit key"), ("Gate m", "Factory emergency exit key"),
+    ("ex_customs_pmc_zb1013", "power lever on"), ("ex_customs_pmc_zb1013", "Factory emergency exit key"),
+    ("EXFIL_Bunker_D2", "power lever on"), ("EXFIL_Bunker", "power lever on"),
+    ("ex_interchange_pmc_saferoom", "power lever on"), ("ex_interchange_pmc_saferoom", "Object #11SR keycard"),
+    ("lab_Hangar_Gate", "gate opened in cabin B24 (hangar, 2nd floor)"),
+    ("lab_Parking_Gate", "gate opened in room Y21 (2nd floor, next to R22)"),
+]
+
+/// PMC extracts that are open in some raids only, with the chance in percent, and true when a green
+/// flare shows an open one. The chance is the "Chance" of the exit in the game's location data, as the
+/// SPT project has it. The list agrees with the "Always available" column of the wiki.
+priv const EXIT_CHANCES: [(str, u64, bool); 12] = [
+    ("ex_customs_pmc_gasstation", 50, true), ("ex_customs_pmc_auto", 50, false), ("ex_interchange_pmc_auto", 50, false),
+    ("lab_Hangar_Gate", 60, false), ("lab_Parking_Gate", 60, false), ("Pier Boat", 50, true), ("E7_car", 50, false),
+    ("E8_yard", 40, true), ("ZB-016", 66, true), ("RUAF Gate", 66, true), ("ZB-014", 66, true), ("South V-Ex", 50, false),
+]
+
+/// Extracts that the game removed but tarkov.dev still has.
+priv const GONE_EXITS: [str; 1] = ["CCP Temporary"]
+
+pub fn is_gone(exit: str) -> bool {
+    for g in GONE_EXITS { if g == exit { return true } }
+    false
+}
+
+/// The lever that turns on the power of an extract: its name, then the name of the switch.
+priv const EXIT_LEVERS: [(str, str); 4] = [
+    ("EXFIL_Bunker", "switch_autoId_00632_EXFIL_reserve_electric_switcher_lever"),
+    ("EXFIL_Bunker_D2", "switch_autoId_00000_D2_LEVER_reserve_electric_switcher_lever"),
+    ("ex_customs_pmc_zb1013", "switch_custom_DesignStuff_00034_reserve_electric_switcher_lever"),
+    ("ex_interchange_pmc_saferoom", "switch_Shopping_Mall_DesignStuff_00055_reserve_electric_switcher_lever"),
+]
+
+pub fn lever_of(exit: str) -> str {
+    for l in EXIT_LEVERS { if l.0 == exit { return l.1.clone() } }
+    ""
+}
+
+/// 5000 -> "5,000".
+pub fn thousands(n: u64) -> str {
+    let s = "$n"
+    let out = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+/// What you need to use an extract. `id` is its name in the game data, `name` the English one.
+pub fn exit_needs(id: str, name: str, item: str, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if !item.is_empty() { out.push(if count > 1 { "${thousands(count)} $item" } else { item.clone() }) }
+    let low = std.text.ascii_lower_str(id)
+    let title = std.text.ascii_lower_str(name)
+    if low.contains("alpinist") || low.contains("redrebel") { for n in ["Red Rebel ice pick", "Paracord", "no body armor"] { out.push(n.clone()) } }
+    if title.contains("(flare)") { out.push("green flare") }
+    if title.contains("coop") || title.contains("co-op") || low.contains("coop") { out.push("a PMC and a Scav together") }
+    for n in EXIT_NEEDS { if n.0 == id { out.push(n.1.clone()) } }
+    for c in EXIT_CHANCES {
+        if c.0 == id { out.push("open in some raids only (about ${c.1}%${if c.2 { "; a green flare shows it" } else { "" }})") }
+    }
+    move out
+}

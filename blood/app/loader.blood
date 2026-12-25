@@ -6,7 +6,8 @@ pub enum Want {
     Tile { layer: str, id: mapview.TileId }
     /// An SVG with only the groups in `show`.
     Svg { slot: str, show: Vec<str> }
-    Extracts { map: str }
+    /// What one map has. `names`: its own name and those of the maps that share its drawing.
+    Things { mode: str, names: Vec<str> }
     Places
     /// The tasks of one game mode. `atlas` as for `read_book`.
     Tasks { mode: str, atlas: Vec<Vec<str>> }
@@ -19,7 +20,7 @@ pub struct Job { url: str, want: Want }
 pub enum Loaded {
     Tile { layer: str, id: mapview.TileId, tile: mapview.Tile }
     Svg { slot: str, doc: mapview.Vector }
-    Extracts { map: str, list: Vec<Extract> }
+    Things { mode: str, map: str, things: Things }
     Places { list: Vec<Place> }
     /// A new screenshot.
     Shot { at: Spot }
@@ -108,11 +109,12 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.
             let doc = mapview.Vector.parse(text, show) catch { _ => return .Failed { url: job.url.clone(), why: "no size" } }
             .Svg { slot: slot.clone(), doc: move doc }
         }
-        .Extracts { map } => {
-            let maps = fetch(MAPS_URL, dir) catch { e => return .Failed { url: MAPS_URL, why: e.why.clone() } }
-            let names = fetch(NAMES_URL, dir) catch { e => return .Failed { url: NAMES_URL, why: e.why.clone() } }
-            let list = read_extracts(maps, names, map) catch { _ => return .Failed { url: MAPS_URL, why: "unknown data" } }
-            .Extracts { map: map.clone(), list: move list }
+        .Things { mode, names } => {
+            let url = "https://json.tarkov.dev/$mode/maps"
+            let maps = fetch(url, dir) catch { e => return .Failed { url, why: e.why.clone() } }
+            let en = fetch("${url}_en", dir) catch { e => return .Failed { url: "${url}_en", why: e.why.clone() } }
+            let things = read_things(maps, en, names) catch { _ => return .Failed { url, why: "unknown data" } }
+            .Things { mode: mode.clone(), map: names[0].clone(), things: move things }
         }
         .Places => {
             let maps = fetch(MAPS_URL, dir) catch { e => return .Failed { url: MAPS_URL, why: e.why.clone() } }

@@ -186,8 +186,13 @@ pub fn State.tick_story(mut s: State, mode: str, done: [str], undone: [str], fai
 pub struct Prefs {
     map: str = "customs"
     photo: bool = false
-    extracts: bool = true
-    show_trail: bool = true
+    @std.Json(default: true) layers: Layers
+    /// The mission cards: "across", "down" or "off", and the tasks whose card is closed.
+    cards: str = "across"
+    @std.Json(default: true) closed: Vec<str>
+    mini: bool = false
+    auto_map: bool = true
+    auto_view: bool = true
     @std.Json(default: true) trail: Trail
     tab: str = "tasks"
     /// The Tasks tab: "mine", "all" or a trader id, the order, and the two switches.
@@ -201,7 +206,7 @@ pub struct Prefs {
     @std.Json(default: true) hidden: Vec<str>
 }
 
-pub fn Prefs.new() -> Prefs { Prefs { trail: Trail.new(), names: Map.new(), hidden: [] } }
+pub fn Prefs.new() -> Prefs { Prefs { layers: Layers {}, closed: [], trail: Trail.new(), names: Map.new(), hidden: [] } }
 
 pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
     try { std.json.decode_bytes<T>(std.sys.Fs.read(path)?)? }

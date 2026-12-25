@@ -26,10 +26,14 @@ In a window, `mapview.ui.Screen.upload` sends the picture, `mapview.ui.surface` 
 `mapview.Hand.apply` moves the camera with the pointer events that `surface` sends:
 
 ```blood
-mapview.ui.surface(mut v, "map", s.cam, s.screen, s.hand.held, { t => Msg.Touch(t) }) { mut v =>
+mapview.ui.surface(mut v, "map", s.cam, s.screen, { t => .Some(Msg.Touch(t)) }) { mut v =>
     mapview.ui.pin(mut v, "home", s.cam, world.to_flat(place), 0.0, 0.0) { mut v => v.label("Home") }
 }
 ```
+
+`Picture.draw_over` draws SVG elements in screen points over the layers: use it for many marks. `send`
+also gets moves with no button down, so it can return a message when the pointer comes to a mark, and
+`.None` for all other moves.
 
 For tiles, `TileSet.needed` lists the tiles of a view, middle first. Load them as you like, put them
 in a `TileCache` and call `Picture.draw_tiles`. A coarser tile fills the place of one that is not

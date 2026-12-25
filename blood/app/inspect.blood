@@ -37,9 +37,9 @@ pub fn atlas_names(atlas: [MapInfo]) -> Vec<Vec<str>> {
     move out
 }
 
-/// Prints the task list for the files in `dir`: `pve_*.json` from tarkov.dev, `progress.json` and
-/// `list.json` (the ids of your tasks).
-pub fn print_tasks(atlas: [MapInfo], dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+/// Reads the files in `dir`: `pve_*.json` from tarkov.dev, `progress.json` and `list.json` (the ids of
+/// your tasks).
+priv fn saved_tasks(atlas: [MapInfo], dir: str) -> (TaskBook, Mine) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
     let files = TaskFiles {
         tasks: std.sys.Fs.read("$dir/pve_tasks.json")?, tasks_en: std.sys.Fs.read("$dir/pve_tasks_en.json")?
         traders: std.sys.Fs.read("$dir/pve_traders.json")?, traders_en: std.sys.Fs.read("$dir/pve_traders_en.json")?
@@ -51,6 +51,54 @@ pub fn print_tasks(atlas: [MapInfo], dir: str) needs { std.sys.Fs, std.sys.Stdio
     let can_take = available(b, p)
     let selected = std.json.decode_bytes<Vec<str>>(std.sys.Fs.read("$dir/list.json")?)?
     let m = Mine { list: TaskList { selected: move selected, custom: [] }, progress: .Some(move p), can_take: move can_take }
+    (move b, move m)
+}
+
+/// Prints the marks and the mission cards of each map for the files in `dir`.
+pub fn print_marks(atlas: [MapInfo], dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let (b, m) = saved_tasks(atlas, dir)?
+    let maps = std.sys.Fs.read("$dir/pve_maps.json")?
+    let en = std.sys.Fs.read("$dir/pve_maps_en.json")?
+    let names = atlas_names(atlas)
+    for i in 0..atlas.len() {
+        let t = read_things(maps, en, names[i])?
+        for (side, mode) in [(Option<Side>.None, "auto"), (Option<Side>.Some(.Scav), "auto"), (Option<Side>.None, "scav"), (Option<Side>.Some(.Pmc), "both")] {
+            let all = mode == "auto" && side is .None
+            let layers = Layers { exits: mode.clone(), tasks: all, locks: all, docs: all }
+            let out: Vec<str> = []
+            for k in marks_of(atlas[i], t, b, m, MarkPlan { map: i, side, layers: move layers, closed: [] }) {
+                out.push("${std.text.show(k.look)}${if k.key { " key" } else { "" }}${if k.ruled { " ruled" } else { "" }} ${one_digit(k.at.x)} ${one_digit(k.at.z)} ${k.outline.len()} ${k.name}|${joined_with(k.tip, "|")}")
+            }
+            out.sort()
+            std.sys.Stdio.eprintln("== ${names[i][0]} $mode ${side is .Some(_)}")
+            for line in out { std.sys.Stdio.eprintln(line) }
+        }
+        let (here, any) = cards_of(b, m, i, [])
+        std.sys.Stdio.eprintln("== cards")
+        for c in here { print_card(b, c) }
+        for c in any { print_card(b, c) }
+    }
+}
+
+priv fn print_card(b: TaskBook, c: Card) needs { std.sys.Stdio } {
+    let t = b.tasks[c.task]
+    std.sys.Stdio.eprintln("# ${t.name}|${b.trader_name(t.trader)}${if c.here { "" } else { " · any map" }}")
+    for l in c.lines {
+        let icon = match l.icon {
+            .Dot => "Dot"
+            .Kill => "Kill"
+            .Obtain => "Obtain"
+            .Fir => "Fir"
+            .Spot { look, key } => "${std.text.show(look)}${if key { " key" } else { "" }}"
+        }
+        std.sys.Stdio.eprintln("  $icon|${l.text}${if l.optional { " (optional)" } else { "" }}${if l.total > 1 { " ${l.count}/${l.total}" } else { "" }}${if l.keys.is_empty() { "" } else { " Key: ${l.keys}" }}")
+    }
+    for n in c.notes { std.sys.Stdio.eprintln("  $n") }
+}
+
+/// Prints the task list for the files in `dir`.
+pub fn print_tasks(atlas: [MapInfo], dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let (b, m) = saved_tasks(atlas, dir)?
     for i in 0..b.tasks.len() {
         let t = b.tasks[i]
         std.sys.Stdio.eprintln("${t.id}|${std.text.show(m.stand(b, i))}|${t.name}|${details(b, m, i, true)}")

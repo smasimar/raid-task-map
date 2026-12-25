@@ -1,0 +1,113 @@
+/// The mission list of the Map tab: a card for each ticked task that you can work on now.
+namespace raidmap
+
+@derive(Copy, Eq, Show)
+pub enum CardIcon {
+    Dot
+    /// Kill, get an item, find an item in raid: steps with no spot on the map.
+    Kill
+    Obtain
+    Fir
+    /// The mark that the step has on the map.
+    Spot { look: Look, key: bool }
+}
+
+pub struct CardLine { step: str, icon: CardIcon, text: str, optional: bool, count: u64, total: u64, keys: str, keys_full: str, muted: bool }
+
+pub struct Card { task: u64, here: bool, closed: bool, lines: Vec<CardLine>, notes: Vec<str> }
+
+/// Steps that you do in a raid. All other kinds are done in the menus.
+priv const RAID_KINDS: [str; 9] = ["shoot", "findItem", "findQuestItem", "visit", "mark", "plantItem", "plantQuestItem", "extract", "useItem"]
+
+pub fn Step.is_raid(s: Step) -> bool {
+    if s.fir_give { return true }
+    // a "visit" step with no map is an Arena step
+    if s.kind == "visit" && s.maps.len() == 0 && s.zones.len() == 0 { return false }
+    for k in RAID_KINDS { if k == s.kind { return true } }
+    false
+}
+
+priv fn Step.is_hand_over(s: Step) -> bool { !s.fir_give && (s.kind == "giveItem" || s.kind == "giveQuestItem") }
+
+/// The cards of the open map, then those of the tasks with an open raid step that fit each map.
+pub fn cards_of(b: TaskBook, mine: Mine, g: u64, closed: [str]) -> (Vec<Card>, Vec<Card>) {
+    let here: Vec<u64> = []
+    let any: Vec<u64> = []
+    let here_keys: Vec<str> = []
+    let any_keys: Vec<str> = []
+    for id in mine.list.selected {
+        let .Some(i) = b.at.lookup(id) else { continue }
+        if mine.is_finished(id) { continue }
+        let t = b.tasks[i]
+        if has_place(t.places, g) {
+            here.push(i)
+            here_keys.push(sort_key(t.name))
+        } else if t.places.len() == 0 {
+            let open = false
+            for s in t.steps { if s.is_raid() && !mine.step_done(s.id) { open = true } }
+            if open {
+                any.push(i)
+                any_keys.push(sort_key(t.name))
+            }
+        }
+    }
+    let a: Vec<Card> = []
+    let c: Vec<Card> = []
+    for i in sorted_by(here, here_keys) { a.push(card_of(b, mine, i, g, true, has(closed, b.tasks[i].id))) }
+    for i in sorted_by(any, any_keys) { c.push(card_of(b, mine, i, g, false, has(closed, b.tasks[i].id))) }
+    (move a, move c)
+}
+
+/// Only the steps of this map are lines; the steps on other maps are a count.
+priv fn card_of(b: TaskBook, mine: Mine, i: u64, g: u64, here: bool, closed: bool) -> Card {
+    let lines: Vec<CardLine> = []
+    let open: u64 = 0
+    let hand_over: u64 = 0
+    let elsewhere: u64 = 0
+    for s in b.tasks[i].steps {
+        if mine.step_done(s.id) { continue }
+        open += 1
+        let spots: Option<Vec<StepSpot>> = if here { b.spots_on(s, g) } else { .None }
+        let away = here && spots is .None && (s.maps.len() > 0 || s.zones.len() > 0 || s.spots.len() > 0)
+        if away { elsewhere += 1 }
+        if s.is_hand_over() {
+            hand_over += 1
+            continue
+        }
+        if away { continue }
+        let keys = if here { b.keys_here(s.keys, g, false) } else { b.key_text(s.keys, b.grounds_of(s.maps)) }
+        let icon: CardIcon = if s.kind == "shoot" { .Kill } else if s.fir_give { .Fir } else if s.kind == "findItem" { if s.in_raid { .Fir } else { .Obtain } } else { .Dot }
+        if spots is .Some(at) { if at.len() > 0 { icon = .Spot { look: look_of(s, at[0]), key: !keys.is_empty() } } }
+        lines.push(CardLine {
+            step: s.id.clone(), icon, text: s.line(), optional: s.optional
+            count: mine.step_count(s.id), total: s.count
+            keys_full: if here { b.keys_here(s.keys, g, true) } else { keys.clone() }, keys: move keys, muted: false
+        })
+    }
+    let notes: Vec<str> = []
+    if elsewhere > 0 { notes.push("+ $elsewhere ${if elsewhere == 1 { "step" } else { "steps" }} on other maps") }
+    if open == 0 { notes.push("All steps done") }
+    else if open == hand_over { notes.push("Only hand-over steps left") }
+    Card { task: i, here, closed, lines: move lines, notes: move notes }
+}
+
+/// The name with letters cut from its middle, so that `keep` characters stay.
+pub fn middle_cut(name: str, keep: u64) -> str {
+    // where each character starts
+    let at: Vec<u64> = []
+    for i in 0..name.len() { if (name.byte(i) & 0xC0) != 0x80 { at.push(i) } }
+    at.push(name.len())
+    let n = at.len() - 1
+    let front = name[0..at[std.num.min<u64>((keep + 1) / 2, n)]].clone()
+    let back = name[at[n - std.num.min<u64>(keep / 2, n)]..name.len()].clone()
+    let signs: [str; 8] = [" ", "-", "–", "—", ":", ",", "·", "\t"]
+    loop {
+        let was = front.len() + back.len()
+        for s in signs {
+            if front.ends_with(s) { front = front[0..front.len() - s.len()].clone() }
+            if back.starts_with(s) { back = back[s.len()..back.len()].clone() }
+        }
+        if front.len() + back.len() == was { break }
+    }
+    "$front…$back"
+}

@@ -10,14 +10,14 @@ pub fn Screen.upload(mut s: Screen, mut sh: ui.Window, p: mapview.Picture) needs
     s.image = sh.replace_image(s.image, p.pixels(), p.width(), p.height())
 }
 
-/// A map of the size of `cam`. `held` is `Hand.held`: moves with no button down are not sent.
+/// A map of the size of `cam`. `send` gets each pointer event, also a move with no button down. It
+/// gives no message for an event that changes nothing, so the window does not draw again.
 pub fn surface<Msg>(
     mut v: ui.View<Msg>,
     key: str,
     cam: mapview.Camera,
     screen: Screen,
-    held: bool,
-    send: |mapview.Touch| -> Msg,
+    send: |mapview.Touch| -> Option<Msg>,
     body: |mut ui.View<Msg>| -> (),
 ) {
     let w = cam.w.to_f32()
@@ -29,13 +29,18 @@ pub fn surface<Msg>(
     }
     v.on_input { move ev =>
         let at = mapview.Pt { x: ev.x.to_f64(), y: ev.y.to_f64() }
-        match ev.kind {
-            .Down { button, clicks: _ } => if button is .Left { .Send(send(.Down { at })) } else { .Pass }
-            .Move => if held { .Send(send(.Move { at })) } else { .Pass }
-            .Up { button: _ } => .Send(send(.Up { at }))
-            .Cancel => .Send(send(.Cancel))
-            .Wheel { dx: _, dy, precise } => .Send(send(.Wheel { at, steps: wheel_steps(dy.to_f64(), precise) }))
-            _ => .Pass
+        let t: mapview.Touch = match ev.kind {
+            .Down { button, clicks: _ } => if button is .Left { .Down { at } } else { return .Pass }
+            .Move => .Move { at }
+            .Up { button: _ } => .Up { at }
+            .Cancel => .Cancel
+            .Leave => .Leave
+            .Wheel { dx: _, dy, precise } => .Wheel { at, steps: wheel_steps(dy.to_f64(), precise) }
+            _ => return .Pass
+        }
+        match send(t) {
+            .Some(msg) => .Send(move msg)
+            .None => .Pass
         }
     }
 }

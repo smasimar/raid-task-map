@@ -6,8 +6,18 @@ pub enum Msg {
     Map(u64)
     Floor(Option<u64>)
     Picture(bool)
-    Extracts
-    Trail
+    /// The mark under the pointer.
+    Hover(Option<u64>)
+    Layer(Layer)
+    /// A place in `EXIT_MODES`.
+    PickExits(u64)
+    /// A mission card: open or close it, or show the spot of a step.
+    Fold(u64)
+    Focus(str)
+    Cards(CardPlace)
+    FullView
+    FloorStep(bool)
+    Mini(bool)
     Tab(Tab)
     /// The Tasks tab. Numbers are places in the list of tasks.
     Who(str)
@@ -33,6 +43,11 @@ pub enum Msg {
 }
 
 pub const SIDE: f32 = 220.0
+
+/// Where the mission cards are.
+@derive(Copy, Eq, Show)
+pub enum CardPlace { Across, Down, Off }
+
 priv const LOADERS: u64 = 6
 
 pub struct App {
@@ -41,9 +56,27 @@ pub struct App {
     floor: Option<u64> = .None
     /// Tiles in place of the SVG, for a map that has both.
     photo: bool = false
-    show_extracts: bool = true
-    extracts: Vec<Extract> = []
-    picked: Option<u64> = .None
+    layers: Layers = Layers {}
+    things: Things = Things.new()
+    /// What the map shows, made from `things` and your tasks.
+    marks: Vec<Mark> = []
+    /// `marks` and the cards are older than the state.
+    stale: bool = true
+    hover: Option<u64> = .None
+    cards_here: Vec<Card> = []
+    cards_any: Vec<Card> = []
+    /// Ids of the tasks whose card shows only the name. Their marks are hidden too.
+    closed: Vec<str> = []
+    card_place: CardPlace = .Across
+    /// Only the map and its marks.
+    mini: bool = false
+    /// A raid opens its map, and the Map tab.
+    auto_map: bool = true
+    auto_view: bool = true
+    /// The raid opened the Map tab, so the Tasks tab comes back after it.
+    view_auto: bool = false
+    /// When the Tasks tab comes back, or 0.
+    back_at: f64 = 0.0
     cam: mapview.Camera
     hand: mapview.Hand = mapview.Hand.new()
     screen: mapview.ui.Screen = mapview.ui.Screen {}
@@ -60,7 +93,6 @@ pub struct App {
     /// The last screenshot and the map that was open.
     you: Option<(Spot, u64)> = .None
     trail: Trail = Trail.new()
-    show_trail: bool = true
     places: Vec<Place> = []
     mode: str = ""
     raid: Raid = Raid {}
@@ -86,7 +118,13 @@ pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
 
 /// The state for `view.json`.
 pub fn App.prefs(a: App) -> Prefs {
-    Prefs { map: a.atlas[a.at].key.clone(), photo: a.photo, extracts: a.show_extracts, show_trail: a.show_trail, trail: a.trail.clone()
+    Prefs { map: a.atlas[a.at].key.clone(), photo: a.photo, layers: a.layers.clone(), trail: a.trail.clone()
+        closed: a.closed.clone(), mini: a.mini, auto_map: a.auto_map, auto_view: a.auto_view
+        cards: match a.card_place {
+            .Across => "across"
+            .Down => "down"
+            .Off => "off"
+        }
         tab: if a.tab is .Map { "map" } else { "tasks" }
         who: a.desk.filter.who.clone(), order: order_name(a.desk.filter.order)
         hide_done: a.desk.filter.hide_done, only_active: a.desk.filter.only_active
@@ -96,8 +134,12 @@ pub fn App.prefs(a: App) -> Prefs {
 
 pub fn App.restore(mut a: App, move p: Prefs) {
     a.photo = p.photo
-    a.show_extracts = p.extracts
-    a.show_trail = p.show_trail
+    a.layers = p.layers.clone()
+    a.closed = p.closed.clone()
+    a.mini = p.mini
+    a.auto_map = p.auto_map
+    a.auto_view = p.auto_view
+    a.card_place = if p.cards == "down" { .Down } else if p.cards == "off" { .Off } else { .Across }
     a.trail = p.trail.clone()
     a.tab = if p.tab == "map" { .Map } else { .Tasks }
     a.desk.filter = Filter { who: p.who.clone(), hide_done: p.hide_done, only_active: p.only_active }
@@ -126,6 +168,46 @@ pub fn App.place(a: App) -> Option<view Place> {
     }
 }
 
+/// Makes the marks and the cards again.
+pub fn App.settle(mut a: App) {
+    if !a.stale { return }
+    a.stale = false
+    let plan = MarkPlan { map: a.at, side: if a.raid.phase is .Idle { .None } else { a.raid.side }, layers: a.layers.clone(), closed: a.closed.clone() }
+    a.marks = marks_of(a.atlas[a.at], a.things, a.desk.book, a.desk.mine, plan)
+    let (here, any) = cards_of(a.desk.book, a.desk.mine, a.at, a.closed)
+    a.cards_here = move here
+    a.cards_any = move any
+    if a.hover is .Some(i) { if i >= a.marks.len() { a.hover = .None } }
+    a.dirty = true
+}
+
+/// The clock moved to `now`. True when the window must draw again.
+pub fn App.tick(mut a: App, now: f64) -> bool {
+    if now == a.now { return false }
+    a.now = now
+    if a.back_at > 0.0 && now >= a.back_at {
+        a.back_at = 0.0
+        a.view_auto = false
+        a.tab = .Tasks
+        a.unsaved = true
+        return true
+    }
+    !(a.raid.phase is .Idle)
+}
+
+/// A raid opens the Map tab. The Tasks tab comes back some seconds after the raid: at a transit the
+/// raid ends for a moment before the next map loads.
+priv fn App.follow_phase(mut a: App, was_idle: bool) {
+    if a.raid.phase is .Idle {
+        if a.view_auto && a.back_at == 0.0 { a.back_at = a.now + 8.0 }
+        return
+    }
+    a.back_at = 0.0
+    if !was_idle || !a.auto_view { return }
+    if a.tab is .Tasks { a.tab = .Map }
+    if a.tab is .Map { a.view_auto = true }
+}
+
 /// Opens the map of the raid that loads.
 priv fn App.follow_raid(mut a: App) {
     if a.raid.phase is .Idle {
@@ -142,7 +224,7 @@ priv fn App.follow_raid(mut a: App) {
     let .Some(i) = to else { return }
     if a.raid_map == .Some(i) { return }
     a.raid_map = .Some(i)
-    if a.at != i { a.open_map(i) }
+    if a.at != i && a.auto_map { a.open_map(i) }
 }
 
 /// True when the map draws from tiles.
@@ -169,8 +251,10 @@ pub fn App.open_map(mut a: App, i: u64) {
     a.at = i
     a.unsaved = true
     a.floor = .None
-    a.picked = .None
-    a.extracts = []
+    a.hover = .None
+    a.things = Things.new()
+    a.marks = []
+    a.stale = true
     a.base_doc = .None
     a.problem = ""
     a.base_tiles.clear()
@@ -181,9 +265,42 @@ pub fn App.open_map(mut a: App, i: u64) {
         let show: Vec<str> = [a.atlas[i].svg_layer.clone()]
         a.ask(Job { url: move url, want: .Svg { slot: move slot, show: move show } })
     }
-    let map = a.base_key()
-    a.ask(Job { url: MAPS_URL, want: .Extracts { map: move map } })
+    a.ask_things()
     a.open_floor(.None)
+}
+
+fn App.ask_things(mut a: App) {
+    let names: Vec<str> = [a.base_key()]
+    for n in a.atlas[a.at].alt { names.push(n.clone()) }
+    let mode = a.desk.mode.clone()
+    a.ask(Job { url: "", want: .Things { mode: move mode, names: move names } })
+}
+
+/// Shows the spot of a step, on its floor.
+priv fn App.show_step(mut a: App, step: str) {
+    for i in 0..a.marks.len() {
+        if a.marks[i].step != step { continue }
+        if a.marks[i].floor != a.floor { a.open_floor(a.marks[i].floor) }
+        let flat = a.marks[i].flat
+        if a.marks[i].look is .Area {
+            // an area is shown whole
+            let area = mapview.Area.of(flat, flat)
+            for p in a.marks[i].outline { area = mapview.Area.of(mapview.Pt { x: std.f64.min(area.x0, p.x), y: std.f64.min(area.y0, p.y) }, mapview.Pt { x: std.f64.max(area.x1, p.x), y: std.f64.max(area.y1, p.y) }) }
+            let fit = mapview.Camera.fit(area, a.cam.w - 80.0, a.cam.h - 80.0, a.cam.max_zoom)
+            a.cam.zoom = std.f64.max(fit.zoom, a.cam.min_zoom)
+            a.cam.look_at(fit.at, a.cam.zoom)
+        } else { a.cam.look_at(flat, a.atlas[a.at].max_zoom.to_f64() - 1.0) }
+        a.hover = .Some(i)
+        a.dirty = true
+        return
+    }
+}
+
+priv fn App.click(mut a: App, at: mapview.Pt) {
+    let k = mark_under(a.marks, a.cam, a.floor, at)
+    a.hover = k
+    a.dirty = true
+    if k is .Some(i) { if a.marks[i].floor != a.floor { a.open_floor(a.marks[i].floor) } }
 }
 
 pub fn App.open_floor(mut a: App, floor: Option<u64>) {
@@ -223,7 +340,11 @@ pub fn App.take(mut a: App, move got: Loaded) {
             else if slot == floor { a.floor_doc = .Some(move doc) }
             else { return }
         }
-        .Extracts { map, list } => { if map == base { a.extracts = move list } }
+        .Things { mode, map, things } => {
+            if map != base || mode != a.desk.mode { return }
+            a.things = move things
+            a.stale = true
+        }
         .Places { list } => {
             a.places = move list
             a.follow_raid()
@@ -231,8 +352,11 @@ pub fn App.take(mut a: App, move got: Loaded) {
         .Shot { at } => a.place_you(at)
         .Game { mode, raid } => {
             a.mode = move mode
+            let was_idle = a.raid.phase is .Idle
             a.raid = move raid
+            a.follow_phase(was_idle)
             a.follow_raid()
+            a.stale = true
             // the list follows the mode of the game
             if a.mode != a.desk.mode && has(a.desk.modes, a.mode) {
                 let to = a.mode.clone()
@@ -244,20 +368,24 @@ pub fn App.take(mut a: App, move got: Loaded) {
             let first = a.desk.book.tasks.len() == 0
             a.desk.book = move book
             a.desk.refresh()
+            a.stale = true
             if first { a.ask_past(true) }
             return
         }
         .Past { past, quiet } => {
             if quiet { a.desk.find_unknown(past) } else { a.desk.compare(past) }
+            a.stale = true
             return
         }
         .Note { note, utc } => {
             a.desk.hear(note, utc)
+            a.stale = true
             return
         }
         .Lists { state } => {
             a.desk.state = move state
             a.desk.refresh()
+            a.stale = true
             return
         }
         .Failed { url, why } => { a.problem = "$why: $url" }
@@ -289,6 +417,15 @@ priv fn App.ask_tiles(mut a: App, ids: [mapview.TileId]) {
     }
 }
 
+/// Puts the full map into the window.
+pub fn App.full_view(mut a: App) {
+    a.cam = mapview.Camera.fit(a.atlas[a.at].area, a.cam.w, a.cam.h, a.atlas[a.at].max_zoom.to_f64() + 1.0)
+    a.dirty = true
+}
+
+/// The width of the left column.
+pub fn App.side_width(a: App) -> f64 { if a.mini && a.tab is .Map { 0.0 } else { SIDE.to_f64() } }
+
 /// Draws the map into `p`, `density` pixels for each point.
 pub fn App.paint(mut a: App, mut p: mapview.Picture, density: f64) {
     let w = std.f64.round(a.cam.w * density).to_u64()
@@ -311,22 +448,20 @@ pub fn App.paint(mut a: App, mut p: mapview.Picture, density: f64) {
             if a.floor_doc is .Some(doc) { p.draw_vector(a.cam, doc, place) }
         }
     }
+    p.draw_over(drawing_of(a.marks, a.cam, a.floor, a.hover, a.mini))
     a.dirty = false
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     // a click on something else closes an open menu
-    if !(msg is .Open(_)) { a.desk.menu = .Closed }
+    if !(msg is .Open(_)) && !(msg is .Hover(_)) { a.desk.menu = .Closed }
+    if !(msg is .Hover(_)) && !(msg is .Touch(_)) { a.stale = true }
     match msg {
         .Touch(t) => {
             let before = a.cam
             let click = a.hand.apply(mut a.cam, t)
             if a.cam != before { a.dirty = true }
-            if click is .Some(at) {
-                let spots: Vec<mapview.Pt> = []
-                for e in a.extracts { spots.push(a.atlas[a.at].projection.to_flat(e.at)) }
-                a.picked = if a.show_extracts { a.cam.pick(spots, at, 14.0) } else { .None }
-            }
+            if click is .Some(at) { a.click(at) }
         }
         .Map(i) => a.open_map(i)
         .Floor(f) => a.open_floor(f)
@@ -335,15 +470,51 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.unsaved = true
             a.dirty = true
         }
-        .Extracts => {
-            a.show_extracts = !a.show_extracts
+        .Hover(k) => {
+            a.hover = k
+            a.dirty = true
+        }
+        .Layer(l) => {
+            a.layers.flip(l)
             a.unsaved = true
         }
-        .Trail => {
-            a.show_trail = !a.show_trail
+        .PickExits(i) => {
+            a.layers.exits = EXIT_MODES[i].clone()
             a.unsaved = true
+        }
+        .Fold(i) => {
+            if i >= a.desk.book.tasks.len() { return move cmds }
+            let id = a.desk.book.tasks[i].id.clone()
+            let kept: Vec<str> = []
+            for c in a.closed { if c != id { kept.push(c.clone()) } }
+            if kept.len() == a.closed.len() { kept.push(move id) }
+            a.closed = move kept
+            a.unsaved = true
+        }
+        .Focus(step) => a.show_step(step)
+        .Cards(p) => {
+            a.card_place = p
+            a.unsaved = true
+        }
+        .FullView => a.full_view()
+        .FloorStep(up) => {
+            let order = a.atlas[a.at].floor_order()
+            for i in 0..order.len() {
+                if order[i] != a.floor { continue }
+                if up && i + 1 < order.len() { a.open_floor(order[i + 1]) }
+                if !up && i > 0 { a.open_floor(order[i - 1]) }
+                break
+            }
+        }
+        .Mini(small) => {
+            a.mini = small && a.tab is .Map
+            a.unsaved = true
+            a.dirty = true
         }
         .Tab(t) => {
+            // a tab that you open yourself stays after the raid
+            a.view_auto = false
+            a.back_at = 0.0
             a.tab = t
             a.unsaved = true
         }

@@ -1,0 +1,90 @@
+/// What the game has on one map: exits, levers, locks and the places of battle pass documents.
+namespace raidmap
+
+/// An extract. `id` is its name in the game data.
+pub struct Exit { id: str, name: str, faction: str, at: Spot3, outline: Vec<mapview.Pt>, item: str, count: u64 }
+
+/// An exit to another map. The data gives its condition only as a key without an English text.
+pub struct Transit { id: str, name: str, at: Spot3, outline: Vec<mapview.Pt>, condition: bool }
+
+pub struct Lever { id: str, name: str, at: Spot3 }
+pub struct Lock { id: str, key: str, trunk: bool, at: Spot3 }
+pub struct DocPlace { items: Vec<str>, at: Spot3 }
+
+pub struct Things { exits: Vec<Exit>, transits: Vec<Transit>, levers: Vec<Lever>, locks: Vec<Lock>, docs: Vec<DocPlace> }
+
+pub fn Things.new() -> Things { Things { exits: [], transits: [], levers: [], locks: [], docs: [] } }
+
+priv fn place_in(c: std.json.Cursor) -> Option<Spot3> {
+    if child_of(c, "position") is .Some(p) { spot_of(p) } else { .None }
+}
+
+priv fn outline_in(c: std.json.Cursor) -> Vec<mapview.Pt> {
+    let out: Vec<mapview.Pt> = []
+    each(c, "outline") { p => if spot_of(p) is .Some(s) { out.push(mapview.Pt { x: s.x, y: s.z }) } }
+    move out
+}
+
+/// The things of the map with the names `names`: first its own, then those of the maps that share its
+/// drawing (night Factory). Only locks come from all of them.
+pub fn read_things(maps: [u8], maps_en: [u8], names: [str]) -> Things fails { std.json.Bad } {
+    let t = Things.new()
+    let en = words(maps_en)?
+    let titles: Map<str, str> = Map.new()
+    let scan = std.json.Cursor.new(maps).field("data")?.field("maps")?
+    while scan.next_field()? is .Some(m) { titles.insert(text_of(m.value, "id"), word(en, text_of(m.value, "name"), text_of(m.value, "normalizedName"))) }
+    let seen_locks: Set<str> = Set.new()
+    let all = std.json.Cursor.new(maps).field("data")?.field("maps")?
+    while all.next_field()? is .Some(f) {
+        let m = f.value
+        let short = text_of(m, "normalizedName")
+        if !has(names, short) { continue }
+        each(m, "locks") { l =>
+            let id = text_of(l, "id")
+            let .Some(at) = place_in(l) else { return }
+            if seen_locks.contains(id) { return }
+            seen_locks.insert(id.clone())
+            t.locks.push(Lock { id: move id, key: text_of(l, "key"), trunk: text_of(l, "lockType") == "trunk", at })
+        }
+        if short != names[0] { continue }
+        each(m, "extracts") { e =>
+            let id = text_of(e, "name")
+            let .Some(at) = place_in(e) else { return }
+            if is_gone(id) { return }
+            let item = ""
+            let count: u64 = 1
+            if child_of(e, "transferItem") is .Some(i) {
+                item = text_of(i, "item")
+                count = (number_of(i, "count") ?? 1.0).to_u64()
+            }
+            let faction = text_of(e, "faction")
+            if faction.is_empty() { faction = "shared" }
+            t.exits.push(Exit { name: word(en, id, id), id: id.clone(), faction, at, outline: outline_in(e), item, count })
+        }
+        let seen: Vec<str> = []
+        each(m, "transits") { e =>
+            let id = text_of(e, "id")
+            let .Some(at) = place_in(e) else { return }
+            if has(seen, id) { return }
+            seen.push(id.clone())
+            let other = "Transit to ${titles.lookup(text_of(e, "map")) ?? "another map"}"
+            t.transits.push(Transit { id: move id, name: word(en, text_of(e, "description"), other), at, outline: outline_in(e), condition: !text_of(e, "conditions").is_empty() })
+        }
+        each(m, "switches") { e =>
+            let .Some(at) = place_in(e) else { return }
+            let id = text_of(e, "name")
+            t.levers.push(Lever { name: word(en, id, "Power switch"), id: id.clone(), at })
+        }
+        let spots: Set<str> = Set.new()
+        each(m, "lootLoose") { e =>
+            let .Some(at) = place_in(e) else { return }
+            let items: Vec<str> = []
+            for i in texts_of(e, "items") { if is_document(i) { items.push(i.clone()) } }
+            let key = "${std.f64.round(at.x * 10.0)},${std.f64.round(at.z * 10.0)}"
+            if items.len() == 0 || spots.contains(key) { return }
+            spots.insert(key)
+            t.docs.push(DocPlace { items: move items, at })
+        }
+    }
+    move t
+}

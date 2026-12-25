@@ -44,6 +44,10 @@ priv fn start() -> u8
         print_tasks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
         return 0
     }
+    if std.sys.Env.arg(0) == .Some("--marks") {
+        print_marks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
+        return 0
+    }
     // The settings are those of the Python app: this program only reads them for now.
     let config = Config.new()
     let settings: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
@@ -54,7 +58,7 @@ priv fn start() -> u8
     let prefs_path = "$home/raid-task-map/view.json"
 
     let shot = std.sys.Env.arg(0) == .Some("--shot")
-    let mode: ui.SurfaceMode = if shot { .Headless { scale: .Retina2x } } else { .Standard { min_w_pt: 640.0, min_h_pt: 400.0 } }
+    let mode: ui.SurfaceMode = if shot { .Headless { scale: .Retina2x } } else { .Standard { min_w_pt: 260.0, min_h_pt: 200.0 } }
     let sh = ui.Window.open(1280.0, 800.0, "Raid Task Map", .Dark, mode)
     if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
     let app = App.new(move atlas, 1280.0 - SIDE.to_f64(), 800.0)
@@ -98,6 +102,11 @@ priv fn start() -> u8
         // Names of screenshots, to see the trail and the arrow, with the timer of a sample raid.
         let n: u64 = 6
         while std.sys.Env.arg(n) is .Some(name) {
+            if name.starts_with("+") {
+                app.shot_option(name)
+                n += 1
+                continue
+            }
             if read_shot(name) is .Some(at) { app.take(.Shot { at }) }
             app.now = local_now()
             app.raid = Raid { phase: .Playing, side: .Some(.Pmc), started: app.now - 754.0 }
@@ -125,6 +134,17 @@ priv fn start() -> u8
     0
 }
 
+/// "+locks", "+docs", "+down", "+off", "+mini", "+exits" (the menu) and "+hover TEXT" (a mark with this text).
+priv fn App.shot_option(mut a: App, name: str) {
+    if name == "+locks" { a.layers.locks = true }
+    else if name == "+docs" { a.layers.docs = true }
+    else if name == "+down" { a.card_place = .Down }
+    else if name == "+off" { a.card_place = .Off }
+    else if name == "+mini" { a.mini = true }
+    else if name == "+exits" { a.desk.menu = .Exits }
+    else if name.starts_with("+hover ") { a.shot_who = name[7..name.len()].clone() }
+}
+
 /// Moves results in and downloads out, and redraws the picture when it is old.
 priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density: f64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>) -> bool
     needs { ui.WindowHost }
@@ -133,6 +153,7 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     done.drain(mut got)
     let changed = got.len() > 0
     for one in move got { app.take(move one) }
+    app.settle()
     if app.dirty {
         app.paint(mut pic, density)
         app.screen.upload(mut sh, pic)
@@ -161,19 +182,17 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
             }
         }
         let size = w.vp()
-        let mw = std.f64.max(size.w.to_f64() - SIDE.to_f64(), 64.0)
+        let mw = std.f64.max(size.w.to_f64() - app.side_width(), 64.0)
         let mh = std.f64.max(size.h.to_f64(), 64.0)
         if mw != app.cam.w || mh != app.cam.h {
             app.cam.resize(mw, mh)
+            if app.mini { app.full_view() }
             app.dirty = true
         }
         if turn(mut sh, mut app, mut pic, density, jobs, done) { w.invalidate() }
         // the raid timer moves once a second
         let now = std.f64.floor(local_now())
-        if now != app.now {
-            app.now = now
-            if !(app.raid.phase is .Idle) { w.invalidate() }
-        }
+        if app.tick(now) { w.invalidate() }
         if app.unsaved && !app.hand.held {
             app.unsaved = false
             write_json(prefs_path, app.prefs()) catch { _ => app.problem = "cannot write $prefs_path" }
@@ -186,6 +205,7 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
                 app.desk.state.clone()
             } }
             app.desk.refresh()
+            app.stale = true
             w.invalidate()
         }
         if !app.desk.page.is_empty() {
@@ -221,6 +241,14 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
         }
         std.sys.Stdio.eprintln("rows ${app.desk.rows.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.problem} ${app.desk.notice}")
     }
+    if app.tab is .Map && !app.shot_who.is_empty() {
+        for i in 0..app.marks.len() { for line in app.marks[i].tip { if line.contains(app.shot_who) { app.hover = .Some(i) } } }
+        if app.hover is .Some(i) {
+            app.floor = app.marks[i].floor
+            app.cam.look_at(app.marks[i].flat, app.cam.zoom)
+        }
+    }
+    if app.mini { app.cam.resize(1280.0, 800.0) }
     // The cost of one step of a drag: draw the map again and send it to the window.
     let t0 = std.sys.Clock.now()
     for i in 0..20u64 {
@@ -230,7 +258,7 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
     let t1 = std.sys.Clock.now()
     for _ in 0..20u64 { app.screen.upload(mut sh, pic) }
     let t2 = std.sys.Clock.now()
-    std.sys.Stdio.eprintln("draw ${(t1 - t0) / 20_000} us, upload ${(t2 - t1) / 20_000} us, ${pic.width()}x${pic.height()}, extracts ${app.extracts.len()}, waiting ${app.waiting} ${app.problem}")
+    std.sys.Stdio.eprintln("draw ${(t1 - t0) / 20_000} us, upload ${(t2 - t1) / 20_000} us, ${pic.width()}x${pic.height()}, marks ${app.marks.len()}, waiting ${app.waiting} ${app.problem}")
     w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
     let kind = w.step_host_with(app, mut sh, draw)
     let _ = sh.present_offscreen(mut w, kind, false)

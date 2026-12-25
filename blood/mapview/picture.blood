@@ -55,6 +55,18 @@ pub fn Picture.draw_vector(mut p: Picture, cam: Camera, v: Vector, place: Area) 
     svg.render_svg_into(std.bytes.of_str(v.doc), vp, 0u32, false, mut p.canvas, mut p.ctx)
 }
 
+/// Draws SVG elements over the picture. Their coordinates are screen points, so marks keep their size
+/// at each zoom.
+pub fn Picture.draw_over(mut p: Picture, elements: str) {
+    if elements.is_empty() { return }
+    let w = p.canvas.width.to_f64() / p.density
+    let h = p.canvas.height.to_f64() / p.density
+    let doc = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\">$elements</svg>"
+    let tf = svg.Transform { a: p.density, b: 0.0, c: 0.0, d: p.density, e: 0.0, f: 0.0 }
+    let vp = svg.Viewport { width: p.canvas.width, height: p.canvas.height, root_tf: tf, ref_w: w, ref_h: h }
+    svg.render_svg_into(std.bytes.of_str(doc), vp, 0u32, false, mut p.canvas, mut p.ctx)
+}
+
 /// Fades what is drawn so far into the background: 1 keeps all of it, 0 keeps nothing.
 pub fn Picture.fade(mut p: Picture, keep: f64) {
     let k = (std.f64.min(std.f64.max(keep, 0.0), 1.0) * 256.0).to_u32()

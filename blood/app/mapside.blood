@@ -1,0 +1,325 @@
+/// What lies over the map: names, the text of a mark and the mission cards.
+namespace raidmap
+
+priv const CARD_W: f64 = 250.0
+priv const YELLOW: u32 = 0xe5e200
+
+/// The left column of the Map tab.
+pub fn map_side(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let m = a.atlas[a.at]
+    let order = maps_by_name(a.atlas)
+    let titles: Vec<str> = []
+    let at: u64 = 0
+    for n in 0..order.len() {
+        titles.push(title_of(a.atlas[order[n]].key))
+        if order[n] == a.at { at = n }
+    }
+    let maps_open = a.desk.menu is .Maps
+    v.col("mm", ui.Box { h: if maps_open { .Hug } else { .Fixed { pt: 34.0 } } }) { mut v =>
+        ui.kit.select(mut v, "map", "Map", titles, .Some(at), maps_open, .Dark, .Open(.Maps), { n => Msg.Map(order[n]) })
+    }
+    if m.floors.len() > 0 {
+        v.row("fh", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.text_box("floors", "Floors", .Fill, .Hug, muted)
+            small_button(mut v, "up", "Up", .Ghost, .FloorStep(true))
+            small_button(mut v, "down", "Down", .Ghost, .FloorStep(false))
+        }
+        let floors = m.floor_order()
+        for n in 0..floors.len() {
+            let f = floors[floors.len() - 1 - n]
+            choice(mut v, "floor$n", if f is .None { "Ground" } else { m.floor_name(f) }, a.floor == f, .Floor(f))
+        }
+    }
+    v.text("view", "View", muted)
+    if !m.svg.is_empty() && !m.tiles.is_empty() {
+        ui.kit.checkbox(mut v, "photo", "Satellite", if a.photo { .Checked } else { .Unchecked }, .Picture(!a.photo), .Dark)
+    }
+    v.row("vb", ui.Box { gap: 4.0 }) { mut v =>
+        small_button(mut v, "full", "Reset view", .Secondary, .FullView)
+        small_button(mut v, "mini", "Mini (M)", .Secondary, .Mini(true))
+    }
+    v.text("cards", "Mission list", muted)
+    v.row("cb", ui.Box { gap: 4.0 }) { mut v =>
+        for (label, p) in [("Across", CardPlace.Across), ("Down", CardPlace.Down), ("Off", CardPlace.Off)] {
+            small_button(mut v, label, label, if a.card_place == p { .Secondary } else { .Ghost }, .Cards(p))
+        }
+    }
+    layer_switch(a, mut v, "apart", "Any-map apart", .Apart)
+    v.text("layers", "Layers", muted)
+    v.text("exits", "Extracts", v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+    let mode: u64 = 0
+    for i in 0..EXIT_MODES.len() { if EXIT_MODES[i] == a.layers.exits { mode = i } }
+    let open = a.desk.menu is .Exits
+    v.col("em", ui.Box { h: if open { .Hug } else { .Fixed { pt: 34.0 } } }) { mut v =>
+        ui.kit.select(mut v, "mode", "Extracts", EXIT_MODE_NAMES, .Some(mode), open, .Dark, .Open(.Exits), { i => Msg.PickExits(i) })
+    }
+    layer_switch(a, mut v, "tasks", "Task objectives", .Tasks)
+    layer_switch(a, mut v, "names", "Extract names", .ExitNames)
+    layer_switch(a, mut v, "land", "Landmark names", .Landmarks)
+    layer_switch(a, mut v, "transits", "Transits", .Transits)
+    layer_switch(a, mut v, "locks", "Locked doors", .Locks)
+    layer_switch(a, mut v, "docs", "Battle pass documents", .Docs)
+    layer_switch(a, mut v, "trail", "Position trail", .Trail)
+    if a.waiting > 0 { v.text("loading", "Loading ${a.waiting}", muted) }
+    if !a.problem.is_empty() { v.text("problem", a.problem, muted) }
+}
+
+pub fn maps_by_name(atlas: [MapInfo]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let keys: Vec<str> = []
+    for i in 0..atlas.len() {
+        all.push(i)
+        keys.push(sort_key(title_of(atlas[i].key)))
+    }
+    sorted_by(all, keys)
+}
+
+priv fn layer_switch(a: App, mut v: ui.View<Msg>, key: str, label: str, which: Layer) {
+    ui.kit.checkbox(mut v, key, label, if a.layers.is_on(which) { .Checked } else { .Unchecked }, .Layer(which), .Dark)
+}
+
+/// The names of places and exits.
+pub fn map_names(a: App, mut v: ui.View<Msg>) {
+    if a.mini { return }
+    let m = a.atlas[a.at]
+    if a.layers.landmarks {
+        for i in 0..m.landmarks.len() {
+            let l = m.landmarks[i]
+            let font = ui.Font.sized((l.size / 7.0).to_f32(), ui.FACE_MEDIUM)
+            let w = v.measure_text(l.text, font) + 4.0
+            let h = (l.size / 7.0 * 1.4).to_f32()
+            let ink = v.style(ui.Style { color: .Some(ui.Color.srgb(255, 255, 255, 0.69)), font, text_align: .Some(.Center) })
+            mapview.ui.pin(mut v, "land$i", a.cam, m.projection.to_flat(l.at), w.to_f64() * -0.5, h.to_f64() * -0.5) { mut v =>
+                v.text_box("t", l.text, .Fixed { pt: w }, .Fixed { pt: h }, ink)
+            }
+        }
+    }
+    if !a.layers.exit_names { return }
+    let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    for i in 0..a.marks.len() {
+        let k = a.marks[i]
+        if k.name.is_empty() { continue }
+        let w = v.measure_text(k.name, font) + 10.0
+        let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(k.color(), 1.0)), font, bg: .Some(ui.Color.srgb(12, 14, 16, 0.55)), radius: 4.0, pad: ui.Insets.xy(4.0, 1.0) })
+        // a name with no room at the right goes to the left
+        let dx = if a.cam.to_screen(k.flat).x + w.to_f64() + 12.0 > a.cam.w { -w.to_f64() - 10.0 } else { 10.0 }
+        mapview.ui.pin(mut v, "name$i", a.cam, k.flat, dx, -9.0) { mut v => v.text_box("t", k.name, .Fixed { pt: w }, .Hug, ink) }
+    }
+}
+
+/// The text of the mark under the pointer.
+pub fn mark_tip(a: App, mut v: ui.View<Msg>) {
+    let .Some(i) = a.hover else { return }
+    if i >= a.marks.len() || a.hand.held { return }
+    let k = a.marks[i]
+    let t = ui.Theme.dark()
+    let w = 290.0
+    let lines = 0.0
+    for s in k.tip { lines += std.f64.ceil(v.measure_text(s, ui.Font.sized(12.5, ui.FACE_REGULAR)).to_f64() / (w - 28.0)) }
+    let h = lines * 19.0 + 18.0
+    let s = a.cam.to_screen(k.flat)
+    let x = if s.x + w + 14.0 > a.cam.w { s.x - w - 12.0 } else { s.x + 12.0 }
+    let y = if s.y + h + 14.0 > a.cam.h { s.y - h - 8.0 } else { s.y + 12.0 }
+    let plate = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1d2227, 0.97)), radius: 6.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(0x30363d, 1.0)), pad: ui.Insets.xy(10.0, 7.0) })
+    let put = ui.Insets { left: std.f64.max(x, 4.0).to_f32(), top: std.f64.max(y, 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.col("tip", ui.Box { w: .Hug, h: .Hug, pad: put }) { mut v =>
+        v.col("plate", ui.Box { w: .Hug, max_w: w.to_f32(), style: plate, gap: 2.0 }) { mut v =>
+            for n in 0..k.tip.len() {
+                let is_rule = k.tip[n].starts_with("Needs: ") || k.tip[n].starts_with("Key: ")
+                let color = if n == 0 { t.text } else if is_rule { paint_of(YELLOW) } else if n == k.tip.len() - 1 || k.step.is_empty() { t.muted } else { t.text }
+                v.text("l$n", k.tip[n], v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.5, if n == 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }) }))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- mission cards
+
+/// Over the map: beside each other at its top, or below each other at its left side.
+pub fn mission(a: App, mut v: ui.View<Msg>) {
+    if a.mini || a.card_place is .Off { return }
+    let none = a.cards_here.len() == 0 && a.cards_any.len() == 0
+    let down = a.card_place is .Down
+    let w = a.cam.w.to_f32()
+    let h = a.cam.h.to_f32()
+    v.col("mission", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets.all(8.0) }) { mut v =>
+        if none {
+            let plate = card_plate(mut v, false)
+            let name = if a.at < a.desk.book.grounds.len() { a.desk.book.grounds[a.at].title.clone() } else { "this map" }
+            v.col("none", ui.Box { w: .Fixed { pt: 250.0 }, style: plate }) { mut v =>
+                v.text("t", if a.desk.book.tasks.len() == 0 { "Loading the tasks…" } else { "No ticked tasks on $name. Open the Tasks tab to tick tasks." }, small_ink(mut v, ui.Theme.dark().muted))
+            }
+            return
+        }
+        if down {
+            v.row("down", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                v.scroll("here", ui.Box { w: .Fixed { pt: 262.0 }, h: .Hug, max_h: h - 16.0, gap: 6.0 }) { mut v =>
+                    for c in a.cards_here { card(a, c, mut v) }
+                    if !a.layers.apart { for c in a.cards_any { card(a, c, mut v) } }
+                }
+                if a.layers.apart && a.cards_any.len() > 0 {
+                    v.space()
+                    v.scroll("any", ui.Box { w: .Fixed { pt: 262.0 }, h: .Hug, max_h: h - 60.0, gap: 6.0 }) { mut v =>
+                        for c in a.cards_any { card(a, c, mut v) }
+                    }
+                }
+            }
+            return
+        }
+        let apart = a.layers.apart
+        let first: Vec<Card> = a.cards_here.clone()
+        if !apart { for c in a.cards_any { first.push(c.clone()) } }
+        packed(a, mut v, "here", first, h * 0.48)
+        if apart && a.cards_any.len() > 0 {
+            v.space()
+            packed(a, mut v, "any", a.cards_any, h * 0.46)
+        }
+    }
+}
+
+/// Cards in columns, each one in the shortest column, so that a short card leaves no gap below it.
+priv fn packed(a: App, mut v: ui.View<Msg>, key: str, all: [Card], most: f32) {
+    if all.len() == 0 { return }
+    let fit = std.num.max<u64>(((a.cam.w - 16.0 + 6.0) / (CARD_W + 6.0)).to_u64(), 1)
+    let n = std.num.min<u64>(fit, all.len())
+    let tall: Vec<f64> = Vec.filled(n, 0.0)
+    let column: Vec<u64> = []
+    for c in all {
+        let best: u64 = 0
+        for i in 0..n { if tall[i] < tall[best] - 0.5 { best = i } }
+        column.push(best)
+        tall[best] = tall[best] + card_height(a, c, mut v)
+    }
+    v.scroll(key, ui.Box { h: .Hug, max_h: most }) { mut v =>
+        v.row("cols", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..n {
+                v.col_ix(i, ui.Box { w: .Fixed { pt: CARD_W.to_f32() }, gap: 6.0 }) { mut v =>
+                    for c in 0..all.len() { if column[c] == i { card(a, all[c], mut v) } }
+                }
+            }
+        }
+    }
+}
+
+/// About how tall a card is, to pack the columns.
+priv fn card_height(a: App, c: Card, mut v: ui.View<Msg>) -> f64 {
+    let h = 36.0
+    if c.closed { return h }
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    for l in c.lines {
+        h += std.f64.ceil(v.measure_text(l.text, font).to_f64() / 205.0) * 16.0 + 2.0
+        if !l.keys.is_empty() { h += std.f64.ceil(v.measure_text(l.keys, font).to_f64() / 180.0) * 16.0 }
+    }
+    h + c.notes.len().to_f64() * 18.0
+}
+
+priv fn card_plate(mut v: ui.View<Msg>, here: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(20, 23, 26, 0.8)), radius: 7.0, border_w: 1.0, pad: ui.Insets.xy(8.0, 5.0)
+        border: .Some(ui.Color.from_rgb(if here { 0x5c5a1f } else { 0x30363d }, 1.0))
+    })
+}
+
+priv fn small_ink(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+}
+
+/// `name` made shorter in its middle until it is not wider than `room`.
+priv fn fitted(mut v: ui.View<Msg>, name: str, font: ui.Font, room: f32) -> str {
+    if v.measure_text(name, font) <= room { return name.clone() }
+    let keep = name.len()
+    while keep > 3 {
+        keep -= 1
+        let short = middle_cut(name, keep)
+        if v.measure_text(short, font) <= room { return short }
+    }
+    name.clone()
+}
+
+priv fn card(a: App, c: Card, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let task = a.desk.book.tasks[c.task]
+    let plate = card_plate(mut v, c.here)
+    let muted = small_ink(mut v, t.muted)
+    let text = small_ink(mut v, t.text)
+    let gold = small_ink(mut v, paint_of(YELLOW))
+    v.col("c${task.id}", ui.Box { style: plate, gap: 2.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            let bold = ui.Font.sized(12.5, ui.FACE_MEDIUM)
+            let who = "${a.desk.book.trader_name(task.trader)}${if c.here { "" } else { " · any map" }}"
+            let room = CARD_W.to_f32() - 18.0 - v.measure_text(who, ui.Font.sized(12.0, ui.FACE_REGULAR)) - 12.0 - if task.wiki.is_empty() { 0.0 } else { 34.0 }
+            let mark = if c.closed { "+ " } else { "" }
+            let name = v.style(ui.Style { color: .Some(t.text), hover_color: .Some(paint_of(YELLOW)), font: bold, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), text_align: .Some(.Left) })
+            v.button_box("name", fitted(mut v, "$mark${task.name}", bold, room), .Hug, .Hug, name, .Fold(c.task))
+            v.text("who", who, muted)
+            v.space()
+            if !task.wiki.is_empty() {
+                let link = v.style(ui.Style { color: .Some(t.muted), hover_color: .Some(paint_of(YELLOW)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                v.button_box("wiki", "Wiki", .Hug, .Hug, link, .Wiki(c.task))
+            }
+        }
+        if c.closed { return }
+        for i in 0..c.lines.len() {
+            let l = c.lines[i]
+            let on_map = l.icon is .Spot { look: _, key: _ }
+            v.row("s$i", ui.Box { gap: 5.0 }) { mut v =>
+                if on_map { v.on_click(.Focus(l.step.clone())) }
+                card_icon(l.icon, mut v)
+                v.col("t", ui.Box {}) { mut v =>
+                    let tail = "${if l.optional { " (optional)" } else { "" }}${if l.total > 1 { " · ${l.count}/${l.total}" } else { "" }}"
+                    v.text("l", "${l.text}$tail", if l.muted { muted } else { text })
+                    if !l.keys.is_empty() { v.text("k", "Key: ${l.keys}", gold) }
+                }
+            }
+        }
+        for i in 0..c.notes.len() { v.text("n$i", c.notes[i], muted) }
+    }
+}
+
+/// The small sign before a step: its mark on the map, a cross (kill) or a lens (get an item).
+priv fn card_icon(icon: CardIcon, mut v: ui.View<Msg>) {
+    v.canvas("i", ui.Size { w: 12.0, h: 16.0 }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(6.0, 8.0)
+        match icon {
+            .Dot => c.arc(mid, 0.9, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.8, ink: ui.Color.from_rgb(0xe6e6e6, 1.0) })
+            .Kill => {
+                let st = ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.from_rgb(color_of(.Area), 1.0), caps: ui.CAP_ROUND }
+                c.line(dot_at(3.0, 5.0), dot_at(9.0, 11.0), st)
+                c.line(dot_at(9.0, 5.0), dot_at(3.0, 11.0), st)
+            }
+            .Obtain => lens(mut c, 0xf2f2f2)
+            .Fir => lens(mut c, 0xffd23f)
+            .Spot { look, key } => {
+                let ink = ui.Color.from_rgb(color_of(look), 1.0)
+                let ring = ui.Color.from_rgb(0xff2d2d, 1.0)
+                if look is .Area {
+                    let st = ui.canvas.StrokeStyle { width: 1.6, ink }
+                    for i in 0..2u64 {
+                        let x = 2.0 + i.to_f32() * 5.0
+                        c.line(dot_at(x, 4.0), dot_at(x + 3.0, 4.0), st)
+                        c.line(dot_at(x, 12.0), dot_at(x + 3.0, 12.0), st)
+                        c.line(dot_at(2.0, x + 2.0), dot_at(2.0, x + 5.0), st)
+                        c.line(dot_at(10.0, x + 2.0), dot_at(10.0, x + 5.0), st)
+                    }
+                } else if look is .Item || look is .Stash {
+                    if key { c.arc(mid, 5.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.6, ink: ring }) }
+                    c.arc(mid, 1.9, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.8, ink })
+                } else {
+                    // a line as wide as it is long is a square; a turned one is a diamond
+                    if key { c.line(dot_at(2.4, 11.6), dot_at(9.6, 4.4), ui.canvas.StrokeStyle { width: 10.2, ink: ring }) }
+                    c.line(dot_at(3.7, 10.3), dot_at(8.3, 5.7), ui.canvas.StrokeStyle { width: 6.5, ink })
+                }
+            }
+        }
+    }
+}
+
+priv fn dot_at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+priv fn lens(mut c: ui.canvas.Ctx, hex: u32) {
+    let st = ui.canvas.StrokeStyle { width: 1.9, ink: ui.Color.from_rgb(hex, 1.0), caps: ui.CAP_ROUND }
+    c.arc(ui.canvas.Pt.new(5.0, 7.0), 3.0, 0.0, 6.2832, st)
+    c.line(ui.canvas.Pt.new(7.4, 9.4), ui.canvas.Pt.new(10.0, 12.0), st)
+}

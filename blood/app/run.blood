@@ -9,7 +9,7 @@ pub fn main() -> u8 {
         // only a stand-in for TarkovTracker on this computer can use plain HTTP
         let local = (option_after("--tracker") ?? "").starts_with("http://127.0.0.1:")
         let web = http.ClientFetchConfig { allow_http: local, allow_private_ips: local, ..http.ClientFetchConfig.default() }
-        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), ui.WindowHost, Win } {
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Decompress(64 * 1024 * 1024), ui.WindowHost, Win } {
             start() catch { e => {
                 std.sys.Stdio.eprintln(e.why)
                 1u8
@@ -47,6 +47,10 @@ priv fn start() -> u8
     }
     if std.sys.Env.arg(0) == .Some("--tasks") {
         print_tasks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
+        return 0
+    }
+    if std.sys.Env.arg(0) == .Some("--crafts") {
+        print_crafts(std.sys.Env.arg(1) ?? "pve", dir)?
         return 0
     }
     if std.sys.Env.arg(0) == .Some("--marks") {
@@ -88,7 +92,13 @@ priv fn start() -> u8
     app.waiting += 1
     for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
     app.open_map(first)
-    if shot && want == "tasks" {
+    if shot && want == "crafts" {
+        // the Crafts tab: an order and a text to search
+        app.bench.find.set(std.sys.Env.arg(4) ?? "")
+        for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDER_NAMES[i] == (std.sys.Env.arg(3) ?? "") { app.bench.order = CRAFT_ORDERS[i] } }
+        app.tab = .Crafts
+        app.ask_crafts(false)
+    } else if shot && want == "tasks" {
         // the Tasks tab: a trader ("mine", "all" or a name), an order, and a text to search
         let who = std.sys.Env.arg(3) ?? "mine"
         app.shot_who = move who
@@ -173,6 +183,9 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     let changed = got.len() > 0
     for one in move got { app.take(move one) }
     if app.follow_tracker() { changed = true }
+    let icons: Vec<(str, image.Image)> = []
+    std.mem.swap(mut icons, mut app.new_icons)
+    for one in icons { app.icons.insert(one.0.clone(), sh.upload_image(one.1.pixels, one.1.w.to_u64(), one.1.h.to_u64())) }
     app.settle()
     if app.dirty {
         app.paint(mut pic, density)
@@ -260,6 +273,15 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
             let _ = w.step_host_with(app, mut sh, draw)
         }
         std.sys.Stdio.eprintln("rows ${app.desk.rows.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.problem} ${app.desk.notice}")
+    }
+    if app.tab is .Crafts {
+        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
+        let t0 = std.sys.Clock.now()
+        for _ in 0..10u64 {
+            w.invalidate()
+            let _ = w.step_host_with(app, mut sh, draw)
+        }
+        std.sys.Stdio.eprintln("crafts ${app.bench.rows.len()}, pictures ${app.icons.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.bench.problem}")
     }
     if app.tab is .Map && !app.shot_who.is_empty() {
         for i in 0..app.marks.len() { for line in app.marks[i].tip { if line.contains(app.shot_who) { app.hover = .Some(i) } } }

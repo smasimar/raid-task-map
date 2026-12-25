@@ -17,6 +17,10 @@ pub enum Want {
     Progress { mode: str, token: str, etag: str }
     Rights { token: str }
     Send { mode: str, token: str, calls: Vec<Call> }
+    /// The crafts and their prices. `again`: also when the saved files are new.
+    Crafts { mode: str, again: bool }
+    /// A small picture.
+    Icon
 }
 
 pub struct Job { url: str, want: Want }
@@ -40,6 +44,10 @@ pub enum Loaded {
     /// `write` is `.None` when there was no answer.
     Rights { token: str, write: Option<bool> }
     Sent { mode: str, calls: Vec<Call>, answers: Vec<Answer> }
+    Crafts { mode: str, book: Option<CraftBook>, why: str }
+    Icon { url: str, picture: image.Image }
+    /// An icon that does not exist. The program works without it.
+    Nothing
     Failed { url: str, why: str }
 }
 
@@ -68,10 +76,15 @@ priv fn is_data(url: str) -> bool { url.starts_with("https://json.tarkov.dev/") 
 /// The bytes of `url`, from the folder `dir` when they are there and new enough. An old file is
 /// used when the network has no answer.
 pub fn fetch(url: str, dir: str) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
+    fetch_within(url, dir, DATA_AGE_NS)?
+}
+
+/// As `fetch`, with the age in nanoseconds up to which a saved data file is new enough.
+pub fn fetch_within(url: str, dir: str, age: i64) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
     let path = "$dir/${cache_name(url)}"
     let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
     let fresh = false
-    if stat is .Some(s) { fresh = !is_data(url) || std.sys.Clock.wall().ns - s.modified.ns < DATA_AGE_NS }
+    if stat is .Some(s) { fresh = !is_data(url) || std.sys.Clock.wall().ns - s.modified.ns < age }
     if fresh {
         let kept: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
         if kept is .Some(bytes) { return move bytes }
@@ -102,6 +115,30 @@ priv fn load_book(mode: str, atlas: [Vec<str>], dir: str) -> TaskBook needs { ht
         items_en: fetch("$from/items_en", dir)?
     }
     read_book(mode, files, atlas) catch { _ => fail NoFile { why: "unknown data" } }
+}
+
+/// Prices are used for 8 hours: the averages change slowly.
+pub const PRICE_AGE_NS: i64 = 28_800_000_000_000
+
+priv fn craft_files(mode: str, again: bool, dir: str) -> CraftFiles needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
+    let from = "https://json.tarkov.dev/$mode"
+    let age: i64 = if again { 0 } else { PRICE_AGE_NS }
+    CraftFiles {
+        crafts: fetch_within("$from/crafts", dir, age)?, hideout: fetch_within("$from/hideout", dir, age)?
+        hideout_en: fetch_within("$from/hideout_en", dir, age)?, items: fetch_within("$from/items", dir, age)?
+    }
+}
+
+priv fn load_crafts(mode: str, again: bool, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let start = std.sys.Clock.wall().ns
+    let files = craft_files(mode, again, dir) catch { e => return .Crafts { mode: mode.clone(), book: .None, why: e.why.clone() } }
+    let book = read_crafts(mode, files) catch { _ => return .Crafts { mode: mode.clone(), book: .None, why: "unknown data" } }
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat("$dir/${cache_name("https://json.tarkov.dev/$mode/items")}")? }
+    if stat is .Some(s) {
+        book.fetched = local_of(s.modified.ns)
+        book.stale = if again { s.modified.ns < start - 2_000_000_000 } else { start - s.modified.ns > PRICE_AGE_NS }
+    }
+    .Crafts { mode: mode.clone(), book: .Some(move book), why: "" }
 }
 
 priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.sys.Clock } {
@@ -136,6 +173,12 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.
         }
         .Past { logs, mode, quiet } => .Past { past: past_changes(logs, mode), quiet }
         .Progress { mode, token, etag } => get_progress(job.url, mode, token, etag)
+        .Crafts { mode, again } => load_crafts(mode, again, dir)
+        .Icon => {
+            let bytes = fetch(job.url, dir) catch { _ => return .Nothing }
+            let img = image.decode(bytes, image.Caps.default()) catch { _ => return .Nothing }
+            .Icon { url: job.url.clone(), picture: move img }
+        }
         .Rights { token } => get_rights(job.url, token)
         .Send { mode, token, calls } => send_calls(job.url, mode, token, calls)
     }

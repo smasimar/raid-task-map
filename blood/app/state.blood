@@ -51,6 +51,12 @@ pub enum Msg {
     /// A state of TarkovTracker for a task.
     MarkTask { task: u64, state: str }
     ReadProgress
+    /// The Crafts tab.
+    FindCraft(ui.FieldChange)
+    CraftOrder(u64)
+    FleaPrice(bool)
+    TraderPrices
+    Station(u64)
 }
 
 pub const SIDE: f32 = 220.0
@@ -116,6 +122,11 @@ pub struct App {
     tab: Tab = .Tasks
     desk: Desk
     tracker: Tracker
+    bench: Bench = Bench {}
+    /// Small pictures by address. No image yet: it is on its way or does not exist.
+    icons: Map<str, ui.ImageId>
+    /// Pictures that the window must take.
+    new_icons: Vec<(str, image.Image)> = []
     /// For `--shot`: the trader to show when the tasks are there.
     shot_who: str = ""
 }
@@ -123,7 +134,7 @@ pub struct App {
 pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
     let cam = mapview.Camera.fit(atlas[0].area, w, h, atlas[0].max_zoom.to_f64() + 1.0)
     App {
-        atlas: move atlas, cam, desk: Desk.new(), tracker: Tracker.new()
+        atlas: move atlas, cam, desk: Desk.new(), tracker: Tracker.new(), icons: Map.new()
         base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
     }
 }
@@ -137,7 +148,17 @@ pub fn App.prefs(a: App) -> Prefs {
             .Down => "down"
             .Off => "off"
         }
-        tab: if a.tab is .Map { "map" } else { "tasks" }
+        tab: match a.tab {
+            .Map => "map"
+            .Crafts => "crafts"
+            .Tasks => "tasks"
+        }
+        lowest: a.bench.rule.lowest, trader_prices: a.bench.rule.traders, no_station: a.bench.off.clone()
+        craft_order: match a.bench.order {
+            .Level => "Level"
+            .Profit => "Profit"
+            .Hour => "Profit per hour"
+        }
         who: a.desk.filter.who.clone(), order: order_name(a.desk.filter.order)
         hide_done: a.desk.filter.hide_done, only_active: a.desk.filter.only_active
         names: a.desk.names.clone(), hidden: a.desk.hidden.clone()
@@ -153,7 +174,10 @@ pub fn App.restore(mut a: App, move p: Prefs) {
     a.auto_view = p.auto_view
     a.card_place = if p.cards == "down" { .Down } else if p.cards == "off" { .Off } else { .Across }
     a.trail = p.trail.clone()
-    a.tab = if p.tab == "map" { .Map } else { .Tasks }
+    a.tab = if p.tab == "map" { .Map } else if p.tab == "crafts" { .Crafts } else { .Tasks }
+    a.bench.rule = PriceRule { lowest: p.lowest, traders: p.trader_prices }
+    a.bench.off = p.no_station.clone()
+    for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDER_NAMES[i] == p.craft_order { a.bench.order = CRAFT_ORDERS[i] } }
     a.desk.filter = Filter { who: p.who.clone(), hide_done: p.hide_done, only_active: p.only_active }
     for o in ORDERS { if order_name(o) == p.order { a.desk.filter.order = o } }
     a.desk.names = p.names.clone()
@@ -380,6 +404,8 @@ pub fn App.take(mut a: App, move got: Loaded) {
             let first = a.desk.book.tasks.len() == 0
             a.desk.book = move book
             a.desk.refresh()
+            // the crafts show item names
+            a.bench.sift(a.desk.book)
             a.stale = true
             if first { a.ask_past(true) }
             return
@@ -405,6 +431,15 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.hear_progress(mode, answer, etag, progress)
             return
         }
+        .Crafts { mode, book, why } => {
+            a.hear_crafts(mode, book, why)
+            return
+        }
+        .Icon { url, picture } => {
+            a.new_icons.push((move url, move picture))
+            return
+        }
+        .Nothing => return
         .Rights { token, write } => {
             if write is .Some(yes) { a.tracker.rights.insert(move token, yes) }
             return
@@ -543,6 +578,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.back_at = 0.0
             a.tab = t
             a.unsaved = true
+            if t is .Crafts { a.ask_crafts(false) }
         }
         .Who(who) => {
             a.desk.filter.who = who.clone()
@@ -627,6 +663,35 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.desk.asking = .None
             if task >= a.desk.book.tasks.len() { return move cmds }
             a.queue(.Task { id: a.desk.book.tasks[task].id.clone(), state: state.clone() })
+        }
+        .FindCraft(c) => {
+            let _ = a.bench.find.apply_change(c)
+            a.bench.sift(a.desk.book)
+        }
+        .CraftOrder(i) => {
+            a.bench.order = CRAFT_ORDERS[i]
+            a.bench.sift(a.desk.book)
+            a.unsaved = true
+        }
+        .FleaPrice(lowest) => {
+            a.bench.rule.lowest = lowest
+            a.bench.sift(a.desk.book)
+            a.unsaved = true
+        }
+        .TraderPrices => {
+            a.bench.rule.traders = !a.bench.rule.traders
+            a.bench.sift(a.desk.book)
+            a.unsaved = true
+        }
+        .Station(i) => {
+            let id = ""
+            if a.bench.book is .Some(b) { if i < b.stations.len() { id = b.stations[i].id.clone() } }
+            let kept: Vec<str> = []
+            for s in a.bench.off { if s != id { kept.push(s.clone()) } }
+            if kept.len() == a.bench.off.len() && !id.is_empty() { kept.push(move id) }
+            a.bench.off = move kept
+            a.bench.sift(a.desk.book)
+            a.unsaved = true
         }
         .ReadProgress => if a.now - a.tracker.read_at >= 5.0 { a.tracker.read_at = -1000.0 }
     }

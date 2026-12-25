@@ -208,6 +208,11 @@ pub struct Prefs {
     auto_view: bool = true
     @std.Json(default: true) trail: Trail
     tab: str = "tasks"
+    /// The Crafts tab: the order, the kind of flea price, trader prices, and the hidden stations.
+    craft_order: str = "Level"
+    lowest: bool = false
+    trader_prices: bool = true
+    @std.Json(default: true) no_station: Vec<str>
     /// The Tasks tab: "mine", "all" or a trader id, the order, and the two switches.
     who: str = "mine"
     order: str = "Task lines"
@@ -219,7 +224,7 @@ pub struct Prefs {
     @std.Json(default: true) hidden: Vec<str>
 }
 
-pub fn Prefs.new() -> Prefs { Prefs { layers: Layers {}, closed: [], trail: Trail.new(), names: Map.new(), hidden: [] } }
+pub fn Prefs.new() -> Prefs { Prefs { layers: Layers {}, closed: [], no_station: [], trail: Trail.new(), names: Map.new(), hidden: [] } }
 
 pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
     try { std.json.decode_bytes<T>(std.sys.Fs.read(path)?)? }

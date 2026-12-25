@@ -1,0 +1,319 @@
+/// The crafts of the hideout: the cost of the components and the value of the product, at flea and
+/// trader prices. Tools are not used up, so they are not in the cost. Fuel and the time of the
+/// station are not in the cost.
+namespace raidmap
+
+priv const ROUBLES: str = "5449016a4bdc2d6f028b456f"
+
+pub struct Deal { trader: str, price: f64, level: u64 }
+
+pub struct ItemPrice {
+    /// The average of 24 hours on the flea market, the lowest offer, and the base price of the game.
+    average: f64
+    low: f64
+    base: f64
+    no_flea: bool
+    icon: str
+    /// The cheapest trader, and the trader that pays most.
+    buy: Option<Deal>
+    sell: Option<Deal>
+}
+
+pub struct CraftPart { item: str, count: f64, tool: bool }
+
+pub struct Craft {
+    station: u64
+    level: u64
+    seconds: f64
+    item: str
+    count: f64
+    parts: Vec<CraftPart>
+    /// It needs items of a task, or some game editions only.
+    task_items: bool
+    edition: bool
+}
+
+pub struct Station { id: str, name: str, image: str }
+
+pub struct CraftBook {
+    mode: str
+    /// When the prices were downloaded, on the local clock.
+    fetched: f64 = 0.0
+    /// New prices did not load.
+    stale: bool = false
+    crafts: Vec<Craft>
+    /// Those with crafts, by name.
+    stations: Vec<Station>
+    prices: Map<str, ItemPrice>
+    offer_fee: f64 = 0.05
+    need_fee: f64 = 0.05
+}
+
+pub struct CraftFiles { crafts: Vec<u8>, hideout: Vec<u8>, hideout_en: Vec<u8>, items: Vec<u8> }
+
+/// Calls `f` for each member of an object.
+fn each_member(c: std.json.Cursor, key: str, f: |str, std.json.Cursor| -> ()) {
+    let _ = try {
+        let all = c.field(key)?
+        while all.next_field()? is .Some(m) { f(std.text.from_utf8_lossy(m.key_raw), m.value) }
+    }
+}
+
+priv fn deal_of(item: std.json.Cursor, key: str, cheap: bool) -> Option<Deal> {
+    let best: Option<Deal> = .None
+    each(item, key) { o =>
+        let price = number_of(o, "priceRUB") ?? 0.0
+        if price <= 0.0 { return }
+        if best is .Some(b) { if if cheap { b.price <= price } else { b.price >= price } { return } }
+        best = .Some(Deal { trader: text_of(o, "trader"), price, level: (number_of(o, "minTraderLevel") ?? 0.0).to_u64() })
+    }
+    move best
+}
+
+pub fn read_crafts(mode: str, f: CraftFiles) -> CraftBook fails { std.json.Bad } {
+    let en: Map<str, str> = words(f.hideout_en) catch { _ => Map.new() }
+    let all: Vec<Station> = []
+    let keys: Vec<str> = []
+    let places: Vec<u64> = []
+    each_member(std.json.Cursor.new(f.hideout), "data") { id, s =>
+        let name = word(en, text_of(s, "name"), text_of(s, "normalizedName"))
+        places.push(all.len())
+        keys.push(sort_key(name))
+        all.push(Station { id: id.clone(), name: move name, image: text_of(s, "imageLink") })
+    }
+    let root = std.json.Cursor.new(f.crafts)
+    let _ = root.field("data")?
+    let with_crafts: Set<str> = Set.new()
+    each(root, "data") { c => let _ = with_crafts.insert(text_of(c, "station")) }
+    let b = CraftBook { mode: mode.clone(), crafts: [], stations: [], prices: Map.new() }
+    let at: Map<str, u64> = Map.new()
+    for i in sorted_by(places, keys) {
+        if !with_crafts.contains(all[i].id) { continue }
+        at.insert(all[i].id.clone(), b.stations.len())
+        b.stations.push(all[i].clone())
+    }
+    let used: Set<str> = Set.new()
+    each(root, "data") { c =>
+        let .Some(station) = at.lookup(text_of(c, "station")) else { return }
+        let .Some(product) = child_of(c, "productItem") else { return }
+        let parts: Vec<CraftPart> = []
+        each(c, "requiredItems") { r =>
+            let tool = false
+            if child_of(r, "attributes") is .Some(a) { tool = flag(a, "tool") }
+            used.insert(text_of(r, "item"))
+            parts.push(CraftPart { item: text_of(r, "item"), count: number_of(r, "count") ?? 1.0, tool })
+        }
+        let task_items = false
+        each(c, "requiredQuestItems") { _ => task_items = true }
+        let edition = false
+        each(c, "gameEditions") { _ => edition = true }
+        used.insert(text_of(product, "item"))
+        b.crafts.push(Craft {
+            station, level: (number_of(c, "level") ?? 1.0).to_u64(), seconds: number_of(c, "duration") ?? 0.0
+            item: text_of(product, "item"), count: number_of(product, "count") ?? 1.0, parts: move parts, task_items, edition
+        })
+    }
+    let data = std.json.Cursor.new(f.items).field("data")?
+    if child_of(data, "fleaMarket") is .Some(m) {
+        b.offer_fee = number_of(m, "sellOfferFeeRate") ?? 0.05
+        b.need_fee = number_of(m, "sellRequirementFeeRate") ?? 0.05
+    }
+    each_member(data, "items") { id, i =>
+        if !used.contains(id) { return }
+        b.prices.insert(id.clone(), ItemPrice {
+            average: number_of(i, "avg24hPrice") ?? 0.0, low: number_of(i, "lastLowPrice") ?? 0.0, base: number_of(i, "basePrice") ?? 0.0
+            no_flea: has(texts_of(i, "types"), "noFlea"), icon: text_of(i, "iconLink")
+            buy: deal_of(i, "buyFromTrader", true), sell: deal_of(i, "sellToTrader", false)
+        })
+    }
+    move b
+}
+
+/// How the prices are chosen.
+@derive(Copy, Eq)
+pub struct PriceRule { lowest: bool = false, traders: bool = true }
+
+/// The fee of the flea market for `count` items at `price` each: the formula that tarkov.dev uses.
+pub fn CraftBook.flea_fee(b: CraftBook, base: f64, price: f64, count: f64) -> f64 {
+    if base <= 0.0 || price <= 0.0 { return 0.0 }
+    let po = std.f64.log10(base / price)
+    let pr = std.f64.log10(price / base)
+    if price < base { po = std.f64.pow(po, 1.08) } else { pr = std.f64.pow(pr, 1.08) }
+    std.f64.ceil(base * b.offer_fee * std.f64.pow(4.0, po) * count + price * b.need_fee * std.f64.pow(4.0, pr) * count)
+}
+
+priv fn ItemPrice.flea(p: ItemPrice, r: PriceRule) -> f64 {
+    if p.no_flea { return 0.0 }
+    let (first, other) = if r.lowest { (p.low, p.average) } else { (p.average, p.low) }
+    if first > 0.0 { first } else { other }
+}
+
+@derive(Eq)
+pub enum PriceFrom { Roubles, Flea, Trader { id: str, level: u64 } }
+
+/// The cheapest way to get one item.
+fn CraftBook.buy_price(b: CraftBook, item: str, r: PriceRule) -> Option<(f64, PriceFrom)> {
+    if item == ROUBLES { return .Some((1.0, .Roubles)) }
+    let .Some(p) = b.prices.lookup(item) else { return .None }
+    let flea = p.flea(r)
+    if r.traders && p.buy is .Some(d) { if flea <= 0.0 || d.price < flea { return .Some((d.price, .Trader { id: d.trader.clone(), level: d.level })) } }
+    if flea > 0.0 { .Some((flea, .Flea)) } else { .None }
+}
+
+/// The best way to sell `count` items: the flea market less its fee, or a trader.
+fn CraftBook.sell_price(b: CraftBook, item: str, count: f64, r: PriceRule) -> Option<(f64, PriceFrom)> {
+    let .Some(p) = b.prices.lookup(item) else { return .None }
+    let flea = p.flea(r)
+    let net = flea * count - b.flea_fee(p.base, flea, count)
+    if p.sell is .Some(d) { if flea <= 0.0 || d.price * count > net { return .Some((d.price * count, .Trader { id: d.trader.clone(), level: 0 })) } }
+    if flea > 0.0 { .Some((net, .Flea)) } else { .None }
+}
+
+/// The money of one craft. A missing price makes the values that need it `.None`.
+pub struct CraftSum {
+    craft: u64
+    /// For each part: the price of one and where it comes from. `.None` for a tool too.
+    units: Vec<Option<(f64, PriceFrom)>>
+    cost: Option<f64>
+    sale: Option<(f64, PriceFrom)>
+    profit: Option<f64>
+    hour: Option<f64>
+}
+
+pub fn CraftBook.sum(b: CraftBook, i: u64, r: PriceRule) -> CraftSum {
+    let c = b.crafts[i]
+    let units: Vec<Option<(f64, PriceFrom)>> = []
+    let total = 0.0
+    let whole = true
+    for p in c.parts {
+        let unit: Option<(f64, PriceFrom)> = if p.tool { .None } else { b.buy_price(p.item, r) }
+        if unit is .Some(u) { total += u.0 * p.count } else if !p.tool { whole = false }
+        units.push(move unit)
+    }
+    let sale = b.sell_price(c.item, c.count, r)
+    let profit: Option<f64> = .None
+    if whole { if sale is .Some(s) { profit = .Some(s.0 - total) } }
+    let hour: Option<f64> = .None
+    if c.seconds > 0.0 { if profit is .Some(p) { hour = .Some(p / (c.seconds / 3600.0)) } }
+    CraftSum { craft: i, units: move units, cost: if whole { .Some(total) } else { .None }, sale: move sale, profit, hour }
+}
+
+@derive(Copy, Eq)
+pub enum CraftOrder { Level, Profit, Hour }
+
+/// The state of the Crafts tab.
+pub struct Bench {
+    book: Option<CraftBook> = .None
+    /// The game mode that is on its way.
+    asked: str = ""
+    problem: str = ""
+    find: ui.TextField = ui.TextField {}
+    order: CraftOrder = .Level
+    rule: PriceRule = PriceRule {}
+    /// Ids of the stations that are not shown.
+    off: Vec<str> = []
+    rows: Vec<CraftSum> = []
+}
+
+/// Makes the rows again.
+pub fn Bench.sift(mut n: Bench, names: TaskBook) {
+    n.rows = []
+    let out: Vec<CraftSum> = []
+    if n.book is .Some(b) {
+        let find = std.text.ascii_lower_str(n.find.value.trim())
+        let keyed: Vec<(CraftKey, CraftSum)> = []
+        for i in 0..b.crafts.len() {
+            let c = b.crafts[i]
+            if has(n.off, b.stations[c.station].id) { continue }
+            if !find.is_empty() {
+                let hit = std.text.ascii_lower_str(names.item_name(c.item, "?")).contains(find)
+                for p in c.parts { if !hit { hit = std.text.ascii_lower_str(names.item_name(p.item, "?")).contains(find) } }
+                if !hit { continue }
+            }
+            let s = b.sum(i, n.rule)
+            let value = match n.order {
+                .Level => 0.0 - c.level.to_f64()
+                .Profit => s.profit ?? -1.0e18
+                .Hour => s.hour ?? -1.0e18
+            }
+            let by_level = n.order is .Level
+            keyed.push((CraftKey { value, station: if by_level { c.station } else { 0 }, name: if by_level { sort_key(names.item_name(c.item, "?")) } else { "" }, place: i }, move s))
+        }
+        keyed.sort_by { x, y => x.0.before(y.0) }
+        for k in move keyed { out.push(k.1.clone()) }
+    }
+    n.rows = move out
+}
+
+priv struct CraftKey { value: f64, station: u64, name: str, place: u64 }
+
+priv fn CraftKey.before(a: CraftKey, b: CraftKey) -> std.Ordering {
+    if a.value != b.value { return if a.value > b.value { .Less } else { .Greater } }
+    if a.station != b.station { return a.station.cmp(b.station) }
+    if a.name != b.name { return a.name.cmp(b.name) }
+    a.place.cmp(b.place)
+}
+
+/// "7,920 ₽", or "?" with no price.
+pub fn rub(n: Option<f64>) -> str {
+    let .Some(x) = n else { return "?" }
+    "${if x < 0.0 { "−" } else { "" }}${thousands(std.f64.round(std.f64.abs(x)).to_u64())} ₽"
+}
+
+pub fn craft_time(seconds: f64) -> str {
+    let s = seconds.to_u64()
+    let h = s / 3600
+    let m = std.f64.round((s % 3600).to_f64() / 60.0).to_u64()
+    if h == 0 { "${std.num.max<u64>(m, 1)} min" } else if m == 0 { "$h h" } else { "$h h $m min" }
+}
+
+/// "Bolts @ 800 ₽ × 2 = 1,600 ₽": the part after the name.
+pub fn part_price(p: CraftPart, unit: Option<(f64, PriceFrom)>) -> str {
+    if p.tool { return "(tool)" }
+    let many = if p.count > 1.0 { " × ${std.f64.round(p.count).to_u64()}" } else { "" }
+    match unit {
+        .None => "@ ?$many"
+        .Some(u) => if p.count > 1.0 { "@ ${rub(.Some(u.0))}$many = ${rub(.Some(u.0 * p.count))}" } else { "@ ${rub(.Some(u.0))}" }
+    }
+}
+
+/// Where the best sale of the product is.
+pub fn sale_place(from: PriceFrom, names: TaskBook) -> str {
+    match from {
+        .Trader { id, level: _ } => "Sell to ${names.trader_name(id)}"
+        _ => "Flea, less the fee"
+    }
+}
+
+/// Loads the crafts when the Crafts tab needs them. `again`: from the network.
+fn App.ask_crafts(mut a: App, again: bool) {
+    let mode = a.desk.mode.clone()
+    let have = false
+    if a.bench.book is .Some(b) { have = b.mode == mode }
+    if have && !again || a.bench.asked == mode { return }
+    a.bench.asked = mode.clone()
+    a.bench.problem = ""
+    a.ask(Job { url: "", want: .Crafts { mode: move mode, again } })
+}
+
+fn App.hear_crafts(mut a: App, mode: str, book: Option<CraftBook>, why: str) {
+    if a.bench.asked == mode { a.bench.asked = "" }
+    if mode != a.desk.mode {
+        if a.tab is .Crafts { a.ask_crafts(false) }
+        return
+    }
+    if book is .Some(b) {
+        a.bench.problem = ""
+        for s in b.stations { a.ask_icon(s.image) }
+        for c in b.crafts { if b.prices.lookup(c.item) is .Some(p) { a.ask_icon(p.icon) } }
+        a.bench.book = .Some(b.clone())
+        a.bench.sift(a.desk.book)
+    } else { a.bench.problem = why.clone() }
+}
+
+/// Loads a small picture one time.
+fn App.ask_icon(mut a: App, url: str) {
+    if url.is_empty() || a.icons.contains(url) { return }
+    a.icons.insert(url.clone(), ui.ImageId.none())
+    a.ask(Job { url: url.clone(), want: .Icon })
+}

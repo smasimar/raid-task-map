@@ -2,10 +2,10 @@
 namespace raidmap
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Tasks, Map }
+pub enum Tab { Tasks, Map, Crafts }
 
 @derive(Copy, Eq)
-pub enum Menu { Closed, Map, Order, Exits, Maps }
+pub enum Menu { Closed, Map, Order, Exits, Maps, Crafts, Prices }
 
 pub const ORDERS: [Order; 4] = [.Lines, .Status, .Map, .Name]
 pub const ORDER_NAMES: [str; 4] = ["Task lines", "By status", "By map", "By name"]
@@ -248,6 +248,9 @@ pub fn App.use_mode(mut a: App, mode: str) {
     a.stale = true
     a.ask_tasks()
     a.ask_things()
+    a.bench.book = .None
+    a.bench.rows = []
+    if a.tab is .Crafts { a.ask_crafts(false) }
 }
 
 fn App.ask_past(mut a: App, quiet: bool) {

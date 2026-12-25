@@ -127,3 +127,15 @@ priv fn print_rows(b: TaskBook, m: Mine, f: Filter) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("== ${f.who} ${std.text.show(f.order)} $map ${f.hide_done} ${f.only_active} ${f.find}")
     for r in rows_of(b, m, f) { std.sys.Stdio.eprintln("${r.depth} ${r.root} ${r.group}|${b.tasks[r.task].name}") }
 }
+
+/// Prints the money of each craft, to compare it with the page.
+pub fn print_crafts(mode: str, dir: str) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { NoFile } {
+    let b = read_crafts(mode, craft_files(mode, false, dir)?) catch { _ => fail NoFile { why: "unknown data" } }
+    for rule in [PriceRule {}, PriceRule { lowest: true, traders: false }] {
+        for i in 0..b.crafts.len() {
+            let s = b.sum(i, rule)
+            let sale: Option<f64> = if s.sale is .Some(x) { .Some(x.0) } else { .None }
+            std.sys.Stdio.eprintln("${b.crafts[i].item} ${b.stations[b.crafts[i].station].name} ${rub(s.cost)} ${rub(sale)} ${rub(s.profit)} ${rub(s.hour)} ${craft_time(b.crafts[i].seconds)}")
+        }
+    }
+}

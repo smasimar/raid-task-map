@@ -18,9 +18,13 @@ pub const MAX_RAID: f64 = 5400.0
 priv const MAX_LOADING: f64 = 900.0
 
 pub fn local_now() -> f64 needs { std.sys.Clock } {
-    let t = std.sys.Clock.wall()
-    let offset = std.sys.Clock.zone_offset(t) catch { _ => 0 }
-    t.ns.to_f64() / 1_000_000_000.0 + offset.to_f64()
+    local_of(std.sys.Clock.wall().ns)
+}
+
+/// A time in UTC nanoseconds as seconds on the local clock.
+pub fn local_of(ns: i64) -> f64 needs { std.sys.Clock } {
+    let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
+    ns.to_f64() / 1_000_000_000.0 + offset.to_f64()
 }
 
 // ---------------------------------------------------------------- entries

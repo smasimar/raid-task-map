@@ -12,7 +12,7 @@ The Python app stays the released app until every part below is done. Order of w
 | 6 | Tasks tab | `index.html` | Done |
 | 7 | Task markers and zones, task items, locks, battle pass documents, chance of an extract, mission cards, mini view | `index.html` | Done |
 | 8 | TarkovTracker: read, write queue | `raid_task_map.py`, `index.html` | Done |
-| 9 | Crafts tab | `crafts.py`, `index.html` | |
+| 9 | Crafts tab | `crafts.py`, `index.html` | Done |
 | 10 | Story tab, wiki guides | `story.py`, `index.html` | |
 | 11 | Settings tab and status | `index.html` | |
 | 12 | Updater for one `.exe` | `updater.py` | |
@@ -52,6 +52,8 @@ raidmap --raids <session folder>...
 raidmap --past <Logs folder>
 raidmap --tasks <folder>
 raidmap --marks <folder>
+raidmap --shot out.png crafts Profit "text to search"
+raidmap --crafts pve
 ```
 
 Run `blood pkg fetch` once on each PC, before the first build.
@@ -66,5 +68,8 @@ compare it with the page. `--marks` does the same for the marks and mission card
 `--tracker http://127.0.0.1:PORT` uses a stand-in for TarkovTracker on this computer. Use it for tests,
 with a test token.
 
-Game data from tarkov.dev is loaded again after 6 hours. Map pictures are kept.
+`--crafts` prints the cost and profit of each craft of a game mode, twice: with the 24-hour average
+and trader prices, and with the lowest offers and no traders.
+
+Game data from tarkov.dev is loaded again after 6 hours, prices after 8 hours. Map pictures are kept.
 Blood keeps its build store in `.blood/` here. Set `BLOOD_DB` to a folder outside Dropbox.

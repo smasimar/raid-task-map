@@ -1,0 +1,147 @@
+/// The Crafts tab.
+namespace raidmap
+
+pub const CRAFT_ORDERS: [CraftOrder; 3] = [.Level, .Profit, .Hour]
+pub const CRAFT_ORDER_NAMES: [str; 3] = ["Level", "Profit", "Profit per hour"]
+priv const PRICE_NAMES: [str; 2] = ["24 h average", "Lowest offer"]
+
+priv const GAIN: u32 = 0x7fd45a
+priv const LOSS: u32 = 0xff785a
+
+/// The left column: the stations.
+pub fn station_list(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 4.0) })
+    v.text("stations", "Stations", muted)
+    let .Some(b) = a.bench.book else { return }
+    for i in 0..b.stations.len() {
+        let s = b.stations[i]
+        let on = !has(a.bench.off, s.id)
+        v.stack(s.id, ui.Box { h: .Fixed { pt: 32.0 } }) { mut v =>
+            let st = v.style(ui.Style {
+                pad: ui.Insets { left: 38.0, top: 2.0, right: 8.0, bottom: 2.0 }, radius: 6.0, text_align: .Some(.Left), color: .Some(if on { t.text } else { t.muted })
+                bg: .Some(if on { ui.Color.from_rgb(0x1f2f1a, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.from_rgb(0x2a3d24, 1.0))
+            })
+            v.button_box("action", s.name, .Fill, .Fill, st, .Station(i))
+            v.describe_switch(on)
+            v.row("icon", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                v.decorative()
+                icon(a, s.image, 24.0, if on { 1.0 } else { 0.35 }, mut v)
+            }
+        }
+    }
+}
+
+/// A small picture, or its empty place.
+fn icon(a: App, url: str, size: f32, alpha: f32, mut v: ui.View<Msg>) {
+    let id = a.icons.lookup(url) ?? ui.ImageId.none()
+    if id.is_none() { v.spacer("no", .Fixed { pt: size }, .Fixed { pt: size }) }
+    else { v.image_styled("img", ui.Size { w: size, h: size }, id, v.style(ui.Style { opacity: alpha })) }
+}
+
+/// The right side.
+pub fn crafts_page(a: App, mut v: ui.View<Msg>) {
+    let n = a.bench
+    let t = ui.Theme.dark()
+    v.col("crafts", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        let order: u64 = 0
+        for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDERS[i] == n.order { order = i } }
+        v.row("top", ui.Box { gap: 10.0, align: .Start }) { mut v =>
+            v.col("f", ui.Box { w: .Fixed { pt: 240.0 } }) { mut v =>
+                ui.kit.field(mut v, "find", "Search crafts…", n.find, .Dark, { move c => Msg.FindCraft(c) })
+            }
+            v.col("o", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+                ui.kit.select(mut v, "order", "Sort", CRAFT_ORDER_NAMES, .Some(order), a.desk.menu is .Crafts, .Dark, .Open(.Crafts), { i => Msg.CraftOrder(i) })
+            }
+            v.col("p", ui.Box { w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+                ui.kit.select(mut v, "price", "Flea price", PRICE_NAMES, .Some(if n.rule.lowest { 1 } else { 0 }), a.desk.menu is .Prices, .Dark, .Open(.Prices), { i => Msg.FleaPrice(i == 1) })
+            }
+            v.col("t", ui.Box { w: .Fixed { pt: 140.0 } }) { mut v =>
+                ui.kit.checkbox(mut v, "traders", "Trader prices", if n.rule.traders { .Checked } else { .Unchecked }, .TraderPrices, .Dark)
+            }
+        }
+        let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        let bad = v.style(ui.Style { color: .Some(paint_of(LOSS)) })
+        if !n.problem.is_empty() { v.text("bad", "Could not load the crafts: ${n.problem}", bad) }
+        let .Some(b) = n.book else {
+            if n.problem.is_empty() { v.text("wait", "Loading the crafts and the prices from tarkov.dev…", muted) }
+            return
+        }
+        let when = clock_of_day(b.fetched)
+        v.text("note", "${mode_name(b.mode)} prices from tarkov.dev, loaded at ${when[0..5]}${if b.stale { " (could not load new prices)" } else { "" }}. Profit = value of the product − cost of the components.", muted)
+        craft_line("head", mut v) { i, mut v => v.text("h", HEADS[i], muted) }
+        if n.rows.len() == 0 { v.text("none", "No crafts match.", muted) }
+        v.scroll("rows${mode_name(b.mode)}", ui.Box { h: .Fill }) { mut v =>
+            for r in n.rows { craft_row(a, b, r, mut v) }
+        }
+    }
+}
+
+priv const HEADS: [str; 8] = ["Station", "Components", "Cost", "Time", "Product", "Value", "Profit", "Per hour"]
+/// The widths of the columns; 0 shares the rest.
+priv const WIDTHS: [f32; 8] = [46.0, 0.0, 78.0, 74.0, 196.0, 110.0, 78.0, 74.0]
+
+priv fn craft_line(key: str, mut v: ui.View<Msg>, cell: |u64, mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 10.0, pad: ui.Insets.xy(4.0, 5.0) }) { mut v =>
+        for i in 0..8u64 {
+            let right = i == 2 || i == 3 || i > 4
+            v.col_ix(i, ui.Box { w: if WIDTHS[i] == 0.0 { .Fill } else { .Fixed { pt: WIDTHS[i] } }, align: if right { .End } else { .Start }, gap: 1.0 }) { mut v => cell(i, mut v) }
+        }
+    }
+}
+
+priv fn craft_row(a: App, b: CraftBook, r: CraftSum, mut v: ui.View<Msg>) {
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.from_rgb(0x23282d, 1.0)), radius: 4.0 })
+    v.col("c${r.craft}", ui.Box { style: edge }) { mut v => craft_line("l", mut v) { i, mut v => craft_cell(a, b, r, i, mut v) } }
+}
+
+priv fn craft_cell(a: App, b: CraftBook, r: CraftSum, i: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let c = b.crafts[r.craft]
+    let names = a.desk.book
+    let font = ui.Font.sized(12.5, ui.FACE_REGULAR)
+    let text = v.style(ui.Style { color: .Some(t.text), font })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font })
+    let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    if i == 0 {
+        v.row("s", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            icon(a, b.stations[c.station].image, 26.0, 1.0, mut v)
+            v.text("n", "${c.level}", small)
+        }
+        v.describe(0u8, "${b.stations[c.station].name}, level ${c.level}")
+    } else if i == 1 {
+        for n in 0..c.parts.len() {
+            v.row_ix(n, ui.Box { gap: 5.0 }) { mut v =>
+                v.text("n", names.item_name(c.parts[n].item, "?"), text)
+                v.text("p", "${part_price(c.parts[n], r.units[n])}${bought_at(r.units[n], names)}", muted)
+            }
+        }
+        if c.task_items { v.text("task", "+ task items", muted) }
+    } else if i == 2 { v.text("t", rub(r.cost), text) }
+    else if i == 3 { v.text("t", craft_time(c.seconds), text) }
+    else if i == 4 {
+        v.row("p", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if b.prices.lookup(c.item) is .Some(p) { icon(a, p.icon, 28.0, 1.0, mut v) }
+            v.text("n", "${names.item_name(c.item, "?")}${if c.count > 1.0 { " × ${c.count.to_u64()}" } else { "" }}${if c.edition { " (edition)" } else { "" }}", text)
+        }
+    } else if i == 5 {
+        if r.sale is .Some(s) {
+            v.text("t", rub(.Some(s.0)), text)
+            if c.count > 1.0 { v.text("e", "${rub(.Some(s.0 / c.count))} each", small) }
+            v.text("w", sale_place(s.1, names), small)
+        } else { v.text("t", "?", muted) }
+    } else { money(if i == 6 { r.profit } else { r.hour }, mut v) }
+}
+
+/// The trader of a component.
+priv fn bought_at(unit: Option<(f64, PriceFrom)>, names: TaskBook) -> str {
+    if unit is .Some(u) { if u.1 is .Trader { id, level } { return " · ${names.trader_name(id)}${if level > 0 { " $level" } else { "" }}" } }
+    ""
+}
+
+priv fn money(n: Option<f64>, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let color = t.muted
+    if n is .Some(x) { color = paint_of(if x >= 0.0 { GAIN } else { LOSS }) }
+    v.text("t", rub(n), v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+}

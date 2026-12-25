@@ -38,8 +38,10 @@ Use the app at your own risk.
   logs and screenshots, the changes that wait to be sent, and a list of what the app did.
 - PvP and PvE have separate task lists.
 - **Updates:** at start the app looks for a newer version on GitHub and asks before it
-  installs it. Settings can turn this off or check now. A git clone is updated with
-  `git`; a ZIP download gets the changed files. Your settings and task lists stay.
+  installs it. An update keeps your settings and task lists. In Settings you can turn the
+  check off, or check at once.
+- **Phone or laptop:** a second device in your home network can show the page, so you can
+  play on one monitor and have the map next to it (not with the Python version, see Setup).
 
 ## Screenshots
 
@@ -58,22 +60,24 @@ Tasks tab: one trader's tasks, sorted by map, with step progress.
 ## Requirements
 
 - Windows 10 or 11
-- [Python 3.9 or later](https://www.python.org/downloads/). Tick "Add python.exe to
-  PATH" during setup. No other packages are necessary.
 - Optional: a TarkovTracker account. Without one, the app does not know what you have
   completed.
 
 ## Setup
 
-1. Download or clone this repository.
-2. In that folder, run `py raid_task_map.py`. The browser opens
-   <http://localhost:3000>. Keep the terminal open while you play. Ctrl+C stops the app.
-3. On tarkovtracker.org → Settings → API Tokens, create a token that can read progress.
-   Paste it on the app's **Settings** tab and click **Save**.
+1. Download `raid-task-map.exe` from the
+   [latest release](https://github.com/smasimar/raid-task-map/releases/latest) and put it in
+   its own folder. The app keeps its settings and task lists in that folder.
+2. Start it. The browser opens <http://localhost:3000>. Keep the black text window open while you
+   play; close it to stop the app. The file is not signed, so Windows can show "Windows
+   protected your PC" at the first start. Click **More info** → **Run anyway**.
+3. Optional: on tarkovtracker.org → Settings → API Tokens, create a token that can read
+   progress. Paste it in the token box on the app's **Settings** tab and click **Save**.
 4. Optional: tick **Send task progress to TarkovTracker** and click **Save**. The token
    then also needs "Write progress".
 5. In the game (Settings → Controls), bind a key to **Screenshot**.
-6. On the Tasks tab, tick your tasks, or click **Read past logs**.
+6. On the Tasks tab, tick your tasks, or click **Read past logs**: the app then finds the
+   tasks you accepted in the game's old log files, and you select which to tick.
 
 A token is for one game mode (`PVP_` or `PVE_` prefix). To use both modes, save one
 token, then save the other in the same box. While the game runs, the app uses the
@@ -81,6 +85,29 @@ game's mode; otherwise it uses **Game mode** on the Settings tab.
 
 The app finds the `Logs` and screenshots folders automatically. If Settings shows one
 as not found, type its path.
+
+### On a phone or laptop
+
+1. On the PC, open Settings → **Other devices**, tick **Show the map on a phone or laptop in
+   your home network** and click **Save**.
+2. If Windows asks about the firewall, allow private networks.
+3. Settings now shows an address and a key. Open the address on the device and type the
+   key. The device keeps the key.
+
+The device can tick tasks and mark steps, but it cannot change the settings. The
+**New key** button makes a new key, and each device must then type it. The connection is not encrypted, so use this only in a network you
+trust.
+
+### With Python instead of the `.exe`
+
+The app also runs as a Python program, without the access for other devices. Install
+[Python 3.9 or later](https://www.python.org/downloads/) (tick "Add python.exe to PATH"), download or
+clone this repository, and run `py raid_task_map.py` in its folder. Ctrl+C stops it. A git
+clone is updated with `git pull`, which the app runs for you; in a ZIP download the app
+replaces the files that changed on GitHub.
+
+To change from Python to the `.exe`, stop the Python app and copy `config.json` and
+`state.json` to the folder of the `.exe`. Do not run both with the same files.
 
 ## Use
 
@@ -166,8 +193,9 @@ Map markers:
 
 | Problem | Fix |
 | --- | --- |
-| `py` is not recognized | Install Python (see Requirements). |
-| "Could not start on port 3000" | Run `py raid_task_map.py --port 3005`. |
+| `py` is not recognized | Install Python, or use the `.exe` (see Setup). |
+| "Could not start on port 3000" | Another program uses the port. Run `raid-task-map.exe --port 3005` or `py raid_task_map.py --port 3005` in a terminal. |
+| A phone or laptop cannot open the address | Check that the device is in the same network and that Windows Firewall allows `raid-task-map.exe` in private networks. If Settings shows more than one address, try the others. |
 | The marker does not move | Check that Settings finds the screenshots folder (usually `Documents\Escape From Tarkov\Screenshots`) and that the Map tab shows your map. |
 | The map does not change when a raid loads | Check that Settings finds the logs folder and that "Select the map when a raid loads" is ticked. |
 | "Read past logs" proposes completed tasks | The game deletes old logs. Tasks that TarkovTracker shows as completed are left out; untick the others. |
@@ -180,16 +208,23 @@ Map markers:
 
 ## Privacy
 
-- The app listens only on `127.0.0.1` and refuses requests from other sites.
+- By default the app listens only on `127.0.0.1` and refuses requests from other sites. If you turn on
+  **Other devices**, it also listens in your home network, and each device needs the key.
 - Tokens are in `config.json` in plain text. Do not share it. Git ignores it.
 - Ticked tasks, story marks and unsent changes are in `state.json`.
 - The app contacts only `tarkov.dev`, `unpkg.com` (Leaflet), `api.tarkovtracker.org`
   (with your token), `tarkovtracker.org` (story chapters and icons, no token),
   `escapefromtarkov.fandom.com` (wiki section names, no token) and `github.com` (update
   check; off in Settings).
-- Screenshots are deleted only if you tick that option in Settings (off by default).
+- Screenshots are deleted only if you tick **Delete each screenshot after reading its
+  position** in Settings (off by default).
 
 ## Development
+
+The app is a local server and one page, `index.html`. The server exists twice: the `.exe`, written in
+the programming language [Blood](https://github.com/anomalyco/blood), and the Python program. Both serve
+the same page, so a change of the server must be made in both. [blood/PORT.md](blood/PORT.md) tells how
+to build and test the `.exe`. The commands and files below are for the Python program and the page.
 
 ```
 py -3 raid_task_map.py --no-browser      start without opening the browser

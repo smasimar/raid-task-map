@@ -1,8 +1,7 @@
 # The server in Blood
 
 `app` is the server of `raid_task_map.py`, written in Blood. It is one `.exe` that needs no Python and
-serves the same page, `index.html`. The Python app stays the released app until the first release of the
-`.exe`.
+serves the same page, `index.html`. Releases have the `.exe`; the Python app also still works.
 
 | File in `app` | Does | From |
 |---|---|---|

@@ -3,15 +3,10 @@ Package {
     version: "0.1.0"
     entry: "raidmap.main"
     ffi: Ffi {
-        symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW", "OpenClipboard", "EmptyClipboard", "SetClipboardData", "CloseClipboard", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "RtlMoveMemory", "GetModuleFileNameW", "SetCurrentDirectoryW", "MessageBoxW"]
+        symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW", "GetModuleFileNameW", "SetCurrentDirectoryW", "MessageBoxW"]
         windows: Link { libs: ["shell32", "advapi32", "user32", "kernel32"] }
     }
     deps: [
-        Dep { name: "mapview", source: .Workspace }
-        Dep { name: "mapview.ui", source: .Workspace }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "svg", source: .Blood }
-        Dep { name: "image", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

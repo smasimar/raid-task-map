@@ -28,7 +28,7 @@ test "tasks go in and out, and the file keeps them" {
         assert !s.set_tasks("pve", ["b"], [])
         assert s.set_tasks("regular", ["z"], [])
         write_json("state.json", s)?
-        let .Some(again) = read_json<State>("state.json") else { fail std.NotFound {} }
+        let again = read_state("state.json") catch { _ => fail std.NotFound {} }
         assert again.list("pve") == TaskList { selected: ["b"], custom: ["New Task"] }
         assert again.list("regular") == TaskList { selected: ["z"], custom: [] }
     }
@@ -68,23 +68,6 @@ test "a state file of the Python app keeps its parts" {
     assert back.contains("\"logTime\":12.5")
     assert back.contains("{\"tasks\":{\"a\":\"completed\"},\"objectives\":{},\"level\":{}}")
     assert back.contains("\"storyFailed\":{}")
-}
-
-test "the trail starts again in a new raid" {
-    let t = Trail.new()
-    let at = Spot { x: 1.0, y: 2.0, z: 3.0, turn: 0.0 }
-    assert t.add(at, "woods")
-    assert !t.add(Spot { x: 1.2, ..at }, "woods")
-    assert t.add(at, "customs")
-    // the raid can become known after the first screenshot
-    assert t.enter(1.0)
-    assert t.steps.len() == 2
-    assert !t.enter(1.0) && !t.enter(0.0)
-    assert t.enter(2.0)
-    assert t.steps.len() == 0
-    for i in 0..250u64 { let _ = t.add(Spot { x: i.to_f64(), ..at }, "woods") }
-    assert t.steps.len() == 200
-    assert t.steps[199].x == 249.0
 }
 
 test "wide text" {

@@ -2,11 +2,9 @@
 
     py -3 blood/release.py <output folder>
 
-1. Checks that app/data.blood has the present maps.json and story_routes.json.
+1. Puts the present page (index.html), maps.json and story routes into app/data.blood.
 2. Gets the packages and builds the program with "blood build app --release", in a new store.
-3. Marks it as a window program, so that Windows opens no console with it. Blood 0.0.22 has no
-   setting for this: it is one number in the header of the file.
-4. Joins the licenses of Blood and its libraries, which are part of the program, in NOTICES.txt.
+3. Joins the licenses of Blood and its libraries, which are part of the program, in NOTICES.txt.
 
 The version is VERSION in app/update.blood. Make a GitHub release with the tag "v" + VERSION and
 both files, with their names. The program finds the release and checks the file with the SHA-256 that
@@ -16,7 +14,6 @@ import hashlib
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -26,16 +23,6 @@ import embed
 
 HERE = Path(__file__).resolve().parent
 NAME = "raid-task-map.exe"
-
-
-def no_console(data: bytearray) -> bytearray:
-    """Sets the subsystem of a 64-bit Windows program to 2 (window)."""
-    head = struct.unpack_from("<I", data, 60)[0]
-    assert data[:2] == b"MZ" and data[head:head + 4] == b"PE\0\0", "not a Windows program"
-    at = head + 24 + 68
-    assert struct.unpack_from("<H", data, at)[0] in (2, 3), "unknown kind of program"
-    struct.pack_into("<H", data, at, 2)
-    return data
 
 
 def notices() -> str:
@@ -53,8 +40,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     out = Path(sys.argv[1]).resolve()
-    if embed.OUT.read_text(encoding="utf-8") != embed.source():
-        sys.exit("app/data.blood is old: run  py -3 blood/embed.py")
+    embed.OUT.write_text(embed.source(), encoding="utf-8", newline="\n")
     version = re.search(r'VERSION: str = "([^"]+)"', (HERE / "app" / "update.blood").read_text(encoding="utf-8")).group(1)
     package = re.search(r'version: "([^"]+)"', (HERE / "app" / "package.blood").read_text(encoding="utf-8")).group(1)
     if version != package:
@@ -70,8 +56,7 @@ def main() -> None:
         for args in (["pkg", "fetch"], ["build", "app", "--release", "-o", exe.as_posix()]):
             if subprocess.run([blood, *args], cwd=HERE, env=env).returncode != 0:
                 sys.exit(f"blood {args[0]} failed: no release was made")
-    data = bytes(no_console(bytearray(exe.read_bytes())))
-    exe.write_bytes(data)
+    data = exe.read_bytes()
     (out / "NOTICES.txt").write_text(notices(), encoding="utf-8")
     print(f"{exe}\nversion {version}, {len(data)} bytes\nsha256 {hashlib.sha256(data).hexdigest()}")
 

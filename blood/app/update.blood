@@ -65,49 +65,85 @@ pub fn later_version(a: str, b: str) -> bool {
     later
 }
 
-@derive(Copy, Eq, Show)
-pub enum Fresh { Idle, Checking, Current, Available, Updating, Updated, Failed }
-
+/// What the page shows about updates.
 pub struct Renewal {
-    state: Fresh = .Idle
+    /// "idle", "checking", "current", "available", "updating", "updated" or "error".
+    state: str = "idle"
     url: str = "https://api.github.com/repos/smasimar/raid-task-map/releases"
     /// The path of this program.
     exe: str = ""
-    list: Vec<Release> = []
-    /// The place in `list` of the release to install.
-    next: u64 = 0
+    /// The release to install.
+    next: Option<Release> = .None
     error: str = ""
-    /// You asked for the update, so a fault must show in the box.
-    asked: bool = false
-    /// The version that you do not want now.
-    later: str = ""
-    /// The box is closed.
-    closed: bool = false
-    notes_open: bool = false
-    restart: bool = false
+    checked: f64 = 0.0
+    started: f64 = 0.0
 }
 
-fn App.ask_releases(mut a: App) {
-    if a.renew.state is .Checking || a.renew.state is .Updating || a.renew.state is .Updated { return }
-    a.renew.state = .Checking
-    a.renew.error = ""
-    a.ask(Job { url: a.renew.url.clone(), want: .Releases })
+pub fn Core.update_json(c: Core) -> str {
+    let r = c.renew
+    let remote = if r.next is .Some(n) { n.version.clone() } else { "" }
+    let title = if r.next is .Some(n) { n.title.clone() } else { "" }
+    let local = if r.state == "updated" { remote.clone() } else { VERSION.clone() }
+    "{\"type\":\"update\",\"state\":${quoted(r.state)},\"method\":\"program\",\"local\":${quoted(local)},\"remote\":${text_or_null(remote)},\"message\":${quoted(title)},\"behind\":null,\"changed\":[],\"error\":${quoted(r.error)},\"checked\":${time_or_null(r.checked)},\"startedAt\":${r.started}}"
 }
 
-fn App.hear_releases(mut a: App, list: [Release], why: str) {
-    if !why.is_empty() {
-        a.renew.state = .Failed
-        a.renew.error = "Could not check for updates: $why"
-        a.note("update", a.renew.error.clone(), true)
-        return
+priv fn Core.set_update(mut c: Core, state: str, error: str) {
+    c.renew.state = state.clone()
+    c.renew.error = error.clone()
+    c.publish(c.update_json())
+}
+
+/// Looks for a newer release.
+pub fn check_update(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Client, std.sys.Clock } {
+    let url = desk.with_mutex { c =>
+        if c.renew.state == "checking" || c.renew.state == "updating" || c.renew.state == "updated" { return "" }
+        c.set_update("checking", "")
+        c.renew.url.clone()
     }
-    a.renew.list = list.to_vec()
-    a.renew.state = .Current
-    if newest_of(list) is .Some(i) {
-        a.renew.next = i
-        a.renew.state = .Available
-        a.note("update", "version ${list[i].version} is available", false)
+    if url.is_empty() { return }
+    let got: Result<Vec<Release>, NoFile> = try load_releases(url)
+    let now = utc_now()
+    desk.with_mutex { c =>
+        c.renew.checked = now
+        match got {
+            .Ok(list) => {
+                c.renew.next = if newest_of(list) is .Some(i) { .Some(list[i].clone()) } else { .None }
+                if c.renew.next is .Some(n) { c.note(now, "update", "version ${n.version} is available", false, "") }
+                c.set_update(if c.renew.next is .Some(_) { "available" } else { "current" }, "")
+            }
+            .Err(e) => c.set_update("error", "Could not check for updates: ${e.why}")
+        }
     }
+}
+
+/// Installs the release that the check found.
+pub fn install_update(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let (next, exe): (Option<Release>, str) = desk.with_mutex { c =>
+        if c.renew.state != "available" { return (Option<Release>.None, "") }
+        c.set_update("updating", "")
+        (c.renew.next.clone(), c.renew.exe.clone())
+    }
+    let .Some(r) = next else { return }
+    let fault = install(r.url, exe, r.size, r.digest)
+    let now = utc_now()
+    desk.with_mutex { c =>
+        if fault.is_empty() {
+            c.note(now, "update", "the update is installed", false, "")
+            c.set_update("updated", "")
+        } else {
+            c.note(now, "update", "the update failed: $fault", true, "")
+            c.set_update("error", "The update failed: $fault")
+        }
+    }
+}
+
+/// The releases for the list of patch notes. "installed" is true for this version and the older ones.
+pub fn notes_json(url: str) -> str needs { http.Client } fails { NoFile } {
+    let out: Vec<str> = []
+    for r in load_releases(url)? {
+        out.push("{\"sha\":${quoted(r.version)},\"date\":${quoted(r.date)},\"subject\":${quoted(if r.title.contains(r.version) { r.title.clone() } else { "${r.version}: ${r.title}" })},\"body\":${quoted(r.notes)},\"installed\":${!later_version(r.version, VERSION)}}")
+    }
+    "{\"notes\":[${with_commas(out)}]}"
 }
 
 /// The place of the latest version that can be installed. `.None`: this program is the newest.
@@ -123,69 +159,6 @@ pub fn newest_of(list: [Release]) -> Option<u64> {
     at
 }
 
-fn App.install_release(mut a: App) {
-    if !(a.renew.state is .Available) || a.renew.next >= a.renew.list.len() { return }
-    a.renew.state = .Updating
-    a.renew.asked = true
-    a.renew.closed = false
-    let r = a.renew.list[a.renew.next].clone()
-    a.ask(Job { url: r.url.clone(), want: .Install { exe: a.renew.exe.clone(), size: r.size, digest: r.digest.clone() } })
-}
-
-fn App.hear_installed(mut a: App, why: str) {
-    if why.is_empty() {
-        a.renew.state = .Updated
-        a.note("update", "the update is installed", false)
-    } else {
-        a.renew.state = .Failed
-        a.renew.error = "The update failed: $why"
-        a.note("update", a.renew.error.clone(), true)
-    }
-}
-
-/// The box that asks. `.None`: no box.
-pub struct UpdateBox { title: str, text: str, yes: str, no: str }
-
-pub fn App.update_box(a: App) -> Option<UpdateBox> {
-    let r = a.renew
-    match r.state {
-        .Available => {
-            if r.next >= r.list.len() || r.later == r.list[r.next].version { return .None }
-            .Some(UpdateBox { title: "A new version of Raid Task Map is available.", text: "${r.list[r.next].version}: ${r.list[r.next].title}", yes: "Update", no: "Not now" })
-        }
-        .Updating => .Some(UpdateBox { title: "Updating…", text: "Downloading the new version from GitHub.", yes: "", no: "" })
-        .Updated => if r.closed { .None } else { .Some(UpdateBox { title: "The update is installed.", text: "Start the app again to use the new version.", yes: "Restart now", no: "Later" }) }
-        .Failed => if !r.asked || r.closed { .None } else { .Some(UpdateBox { title: "Update", text: r.error.clone(), yes: "", no: "Close" }) }
-        _ => .None
-    }
-}
-
-/// The main button of the box.
-fn App.accept_update(mut a: App) { if a.renew.state is .Updated { a.renew.restart = true } else { a.install_release() } }
-
-fn App.refuse_update(mut a: App) {
-    if a.renew.state is .Available { if a.renew.next < a.renew.list.len() { a.renew.later = a.renew.list[a.renew.next].version.clone() } }
-    else {
-        a.renew.closed = true
-        a.renew.asked = false
-    }
-}
-
-/// The line in Settings.
-pub fn App.update_line(a: App) -> str {
-    let r = a.renew
-    let what = match r.state {
-        .Idle => ""
-        .Checking => "Looking for a new version…"
-        .Current => "You have the newest version."
-        .Available => if r.next < r.list.len() { "Version ${r.list[r.next].version} is available." } else { "" }
-        .Updating => "Updating…"
-        .Updated => "The update is installed. Start the app again."
-        .Failed => r.error.clone()
-    }
-    if what.is_empty() { "Version $VERSION" } else { "Version $VERSION · $what" }
-}
-
 // ---------------------------------------------------------------- network and files
 
 priv fn get_from_github(url: str, most: u64, ms: u64) -> Vec<u8> needs { http.Client } fails { NoFile } {
@@ -196,10 +169,9 @@ priv fn get_from_github(url: str, most: u64, ms: u64) -> Vec<u8> needs { http.Cl
     got.body.clone()
 }
 
-fn load_releases(url: str) -> Loaded needs { http.Client } {
-    let bytes = get_from_github(url, 8 * 1024 * 1024, 20_000) catch { e => return .Releases { list: [], why: e.why.clone() } }
-    let list = read_releases(bytes) catch { _ => return .Releases { list: [], why: "unknown data" } }
-    .Releases { list: move list, why: "" }
+priv fn load_releases(url: str) -> Vec<Release> needs { http.Client } fails { NoFile } {
+    let bytes = get_from_github(url, 8 * 1024 * 1024, 20_000)?
+    read_releases(bytes) catch { _ => fail NoFile { why: "unknown data" } }
 }
 
 pub fn hex_of(bytes: [u8]) -> str {
@@ -220,12 +192,12 @@ pub fn fault_in(bytes: [u8], size: u64, digest: str) -> str {
     if hex_of(sum) != digest { "the file is not the one that GitHub has" } else { "" }
 }
 
-fn install(url: str, exe: str, size: u64, digest: str) -> Loaded needs { http.Client, std.sys.Fs } {
-    if exe.is_empty() { return .Installed { why: "the path of the program is not known" } }
-    let bytes = get_from_github(url, MOST_BYTES, 300_000) catch { e => return .Installed { why: e.why.clone() } }
+fn install(url: str, exe: str, size: u64, digest: str) -> str needs { http.Client, std.sys.Fs } {
+    if exe.is_empty() { return "the path of the program is not known" }
+    let bytes = get_from_github(url, MOST_BYTES, 300_000) catch { e => return e.why.clone() }
     let fault = fault_in(bytes, size, digest)
-    if !fault.is_empty() { return .Installed { why: move fault } }
-    .Installed { why: swap_program(exe, bytes) }
+    if !fault.is_empty() { return move fault }
+    swap_program(exe, bytes)
 }
 
 /// Puts the new program in the place of `exe`. After a fault the old one is there again.

@@ -1,0 +1,242 @@
+/// What the server knows: the settings, the task list, the raid, the events for the open pages.
+/// All tasks of the program share one `Core` behind a lock.
+namespace raidmap
+
+/// The value behind the lock. `Core` is only used inside `Desk.with_mutex`.
+pub struct Core {
+    config: Config
+    /// The file cannot be read, so it is not written over.
+    config_broken: bool = false
+    state: State
+    state_told: bool = false
+    config_path: str = "config.json"
+    state_path: str = "state.json"
+    logs_found: str = ""
+    documents: str = ""
+    /// The last position and game state, as JSON.
+    position: str = "null"
+    game: str = "null"
+    /// The last events with their numbers. Each server sends those that are new for it.
+    events: Vec<str> = []
+    first_event: u64 = 0
+    /// The lines of the activity list, as JSON.
+    activity: Vec<str> = []
+    stats: Stats = Stats {}
+    writes: Sending = Sending {}
+    tracker_url: str = "https://api.tarkovtracker.org"
+    /// Whether a token can write, by token.
+    rights: Map<str, bool>
+    progress: Kept = Kept {}
+    crafts: Map<str, Saved>
+    story: Map<str, Saved>
+    renew: Renewal = Renewal {}
+    /// Where the page listens for other devices, and the faults of that.
+    port: u16 = 3000
+    /// The server for other devices listens on this PC only, for tests.
+    lan_local: bool = false
+    lan_open: bool = false
+    lan_error: str = ""
+    addresses: Vec<str> = []
+    /// The program must end; with `restart` it starts again.
+    stop: bool = false
+    restart: bool = false
+    /// The page comes from this file, for work on the page.
+    page_file: str = ""
+}
+
+
+pub struct Stats {
+    lines: u64 = 0
+    /// UTC seconds, or 0.
+    seen: f64 = 0.0
+    files: u64 = 0
+    session: str = ""
+    shots_found: bool = false
+    shot_time: f64 = 0.0
+    tracker_time: f64 = 0.0
+    tracker_ok: Option<bool> = .None
+    tracker_error: str = ""
+}
+
+/// The queue for TarkovTracker.
+pub struct Sending {
+    error: str = ""
+    retry_at: f64 = 0.0
+    backoff: f64 = 30.0
+    error_until: f64 = 0.0
+    changed_at: f64 = 0.0
+    /// Writes that are left today.
+    left: str = ""
+    last: str = ""
+    told: str = ""
+}
+
+/// The last answer of `/progress`.
+pub struct Kept { etag: str = "", body: str = "", token: str = "", time: f64 = 0.0, busy: bool = false }
+
+/// Data of one game mode that is saved for some hours.
+pub struct Saved { body: str = "", fetched: f64 = 0.0, busy: bool = false, error: str = "", error_time: f64 = 0.0, looked: bool = false, counts: str = "" }
+
+pub fn Core.new(move config: Config, move state: State) -> Core { Core { config: move config, state: move state, rights: Map.new(), crafts: Map.new(), story: Map.new() } }
+
+/// UTC seconds.
+pub fn utc_now() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+
+priv const KEPT_EVENTS: u64 = 400
+priv const LOG_LINES: u64 = 200
+
+/// Tells the open pages.
+pub fn Core.publish(mut c: Core, move event: str) {
+    if c.events.len() >= KEPT_EVENTS {
+        let _ = c.events.try_remove(0)
+        c.first_event += 1
+    }
+    c.events.push(move event)
+}
+
+/// The events from number `from` on.
+pub fn Core.events_from(c: Core, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..c.events.len() { if c.first_event + i >= from { out.push(c.events[i].clone()) } }
+    move out
+}
+
+pub fn Core.next_event(c: Core) -> u64 { c.first_event + c.events.len() }
+
+/// One line for the activity list. `extra` is JSON members with a comma before each.
+pub fn Core.note(mut c: Core, time: f64, kind: str, text: str, bad: bool, extra: str) {
+    let line = "\"time\":$time,\"kind\":${quoted(kind)},\"text\":${quoted(text)},\"err\":$bad$extra}"
+    if c.activity.len() >= LOG_LINES { let _ = c.activity.try_remove(0) }
+    c.activity.push("{$line")
+    c.publish("{\"type\":\"activity\",$line")
+}
+
+pub fn Core.mode(c: Core) -> str { c.config.active_mode() }
+pub fn Core.token(c: Core, mode: str) -> str { c.config.tokens.lookup(mode) ?? "" }
+
+pub fn Core.shots_dir(c: Core) -> str {
+    let own = c.config.shots_dir.trim().clone()
+    if own.is_empty() { "${c.documents}\\Escape From Tarkov\\Screenshots" } else { move own }
+}
+
+pub fn Core.logs_dir(c: Core) -> str {
+    let own = c.config.logs_dir.trim().clone()
+    if own.is_empty() { c.logs_found.clone() } else { move own }
+}
+
+/// Writes `config.json`. A file that cannot be read stays as it is.
+pub fn Core.save_config(mut c: Core, now: f64) needs { std.sys.Fs } {
+    if c.config_broken { c.note(now, "settings", "config.json is not valid, so the settings are not saved", true, "") }
+    else { write_json(c.config_path, c.config) catch { _ => c.note(now, "settings", "cannot write config.json", true, "") } }
+}
+
+/// Changes the state and writes `state.json`. When the file cannot be used, the change is only in memory.
+pub fn Core.change(mut c: Core, now: f64, edits: [Edit]) needs { std.sys.Fs } {
+    let saved: Result<State, BadState> = try save_edits(c.state_path, edits)
+    match saved {
+        .Ok(s) => c.state = s.clone()
+        .Err(e) => {
+            for one in edits { c.state.apply(one) }
+            if !c.state_told { c.note(now, "tasks", e.why, true, "") }
+            c.state_told = true
+        }
+    }
+}
+
+/// Changes the task list and tells the pages. The answer is the event.
+pub fn Core.change_tasks(mut c: Core, now: f64, mode: str, edits: [Edit], note: str) -> str needs { std.sys.Fs } {
+    let before = c.state.list(mode)
+    c.change(now, edits)
+    let list = c.state.list(mode)
+    let event = "{\"type\":\"quests\",\"mode\":${quoted(mode)},\"selected\":${std.json.encode(list.selected)},\"custom\":${std.json.encode(list.custom)}${if note.is_empty() { "" } else { ",\"note\":$note" }}}"
+    if before != list || !note.is_empty() { c.publish(event.clone()) }
+    event
+}
+
+pub fn Core.story_marks(c: Core, mode: str) -> str {
+    let done: Vec<str> = c.state.story.lookup(mode) ?? []
+    let failed: Vec<str> = c.state.story_failed.lookup(mode) ?? []
+    "\"done\":${std.json.encode(done)},\"failed\":${std.json.encode(failed)}"
+}
+
+/// Puts a change for TarkovTracker into the queue.
+pub fn Core.queue(mut c: Core, now: f64, mode: str, move what: Update) needs { std.sys.Fs } {
+    c.change(now, [Edit.Queue { mode: mode.clone(), what: move what }])
+    c.writes.changed_at = now
+    c.publish("{\"type\":\"progress\"}")
+}
+
+pub fn Core.writes_json(c: Core) -> str {
+    let w = c.writes
+    "{\"type\":\"writes\",\"pending\":${c.state.pending()},\"error\":${text_or_null(w.error)},\"remaining\":${text_or_null(w.left)},\"retryAt\":${w.retry_at}}"
+}
+
+pub fn text_or_null(s: str) -> str { if s.is_empty() { "null" } else { quoted(s) } }
+pub fn time_or_null(t: f64) -> str { if t == 0.0 { "null" } else { "$t" } }
+
+/// "PVE_…abcd": enough to know a token, not enough to use it.
+pub fn token_hint(token: str) -> str {
+    if token.len() <= 10 { return "saved" }
+    for i in 0..token.len() { if token.byte(i) > '~' { return "saved" } }
+    "${token[0..4]}…${token[token.len() - 4..token.len()]}"
+}
+
+/// A task message of the game. Messages that are applied already do nothing.
+pub fn Core.hear_task(mut c: Core, now: f64, n: TaskNote, utc: f64) needs { std.sys.Fs } {
+    if utc <= c.state.log_time { return }
+    let mode = if n.mode.is_empty() { c.mode() } else { n.mode.clone() }
+    let word = task_word(n.status)
+    if c.config.write_tracker && !(n.status is .Started) && !c.token(mode).is_empty() {
+        c.queue(now, mode, .Task { id: n.id.clone(), state: if n.status is .Finished { "completed" } else { "failed" } })
+    }
+    let tick = c.config.auto_tick
+    let _ = c.change_tasks(now, mode, [Edit.Note { note: n.clone(), utc, mode: mode.clone(), tick }], if tick { "{\"status\":\"$word\",\"id\":${quoted(n.id)}}" } else { "" })
+    c.note(utc, "task", "$word in the game", false, ",\"taskId\":${quoted(n.id)},\"status\":\"$word\"")
+}
+
+pub fn task_word(s: TaskStatus) -> str {
+    match s {
+        .Started => "started"
+        .Failed => "failed"
+        .Finished => "finished"
+    }
+}
+
+priv fn side_word(r: Raid) -> str { if r.side is .Some(s) { if s is .Pmc { "pmc" } else { "scav" } } else { "" } }
+
+priv fn utc_of(local: f64) -> f64 needs { std.sys.Clock } { if local == 0.0 { 0.0 } else { to_utc(local) } }
+
+/// The raid as JSON. The times of `r` are on the local clock.
+pub fn raid_json(r: Raid) -> str needs { std.sys.Clock } {
+    let phase = match r.phase {
+        .Idle => "idle"
+        .Loading => "loading"
+        .Starting => "starting"
+        .Playing => "raid"
+    }
+    let online = if r.online is .Some(yes) { "$yes" } else { "null" }
+    "{\"phase\":\"$phase\",\"scenePath\":${text_or_null(r.scene)},\"location\":${text_or_null(r.location)},\"online\":$online,\"raidId\":${text_or_null(r.id)},\"since\":${utc_of(r.since)},\"started\":${time_or_null(utc_of(r.started))},\"side\":${text_or_null(side_word(r))},\"transits\":${r.transits},\"trip\":${time_or_null(utc_of(r.trip))}}"
+}
+
+/// A raid as a line of the activity list.
+pub fn raid_words(r: Raid, before: Phase) -> str {
+    let place = r.location.clone()
+    if place.is_empty() { place = name_of_path(r.scene).replace("_preset.bundle", "").replace(".bundle", "") }
+    let on = if place.is_empty() { "" } else { " on $place" }
+    match r.phase {
+        .Loading => if place.is_empty() { "loading" } else { "loading $place" }
+        .Starting => "raid starts$on"
+        .Playing => {
+            let side = if r.side is .Some(s) { if s is .Pmc { " · PMC" } else { " · Scav" } } else { "" }
+            "raid started$on$side · ${if r.online == .Some(true) { "online" } else { "local" }}"
+        }
+        .Idle => if before is .Idle { "not in a raid" } else { "raid ended" }
+    }
+}
+
+/// The last part of a path.
+pub fn name_of_path(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { from = i + 1 } }
+    path[from..path.len()].clone()
+}

@@ -1,46 +1,48 @@
-"""Puts maps.json and story_routes.json into app/data.blood, so that the program is one file.
+"""Puts the page and the data files into app/data.blood, so that the program is one file.
 
-    py -3 blood/embed.py           write app/data.blood
-    py -3 blood/embed.py --check   exit code 1 when app/data.blood is old
+    py -3 blood/embed.py
 
-Blood 0.0.22 cannot take a file into a program by itself. Run this after each change of the two
-JSON files.
+Blood 0.0.22 cannot take a file into a program by itself. release.py runs this; run it by hand
+before `blood build` or `blood test`. Git ignores the output.
 """
 import json
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+APP = HERE.parent
 OUT = HERE / "app" / "data.blood"
+sys.path.insert(0, str(APP))
+import story  # noqa: E402
 
 
-def text_of(name: str) -> str:
-    data = json.loads((HERE.parent / name).read_text(encoding="utf-8"))
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    assert '"#' not in text, f"{name} has the end mark of a raw text"
-    return text
+def raw(text: str) -> str:
+    assert '"##' not in text and "\r" not in text, "the text has the end mark of a raw text"
+    return f'r##"{text}"##'
+
+
+def compact(obj) -> str:
+    return raw(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
 
 
 def source() -> str:
-    return f'''/// The data files of the program. Made by embed.py: do not change this file by hand.
+    page = (APP / "index.html").read_text(encoding="utf-8")
+    maps = json.loads((APP / "maps.json").read_text(encoding="utf-8"))
+    return f'''/// The page and the data files. Made by embed.py: do not change this file by hand.
 namespace raidmap
 
-/// maps.json
-pub const DATA_MAPS: str = r#"{text_of("maps.json")}"#
+/// index.html
+pub const DATA_PAGE: str = {raw(page)}
 
-/// story_routes.json
-pub const DATA_ROUTES: str = r#"{text_of("story_routes.json")}"#
+/// maps.json
+pub const DATA_MAPS: str = {compact(maps)}
+
+/// The ending routes of story_routes.json, in the form of `/api/story`.
+pub const DATA_ROUTES: str = {compact(story.routes())}
 '''
 
 
 if __name__ == "__main__":
     new = source()
-    if "--check" in sys.argv:
-        old = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if old != new:
-            print("app/data.blood is old: run  py -3 blood/embed.py")
-            sys.exit(1)
-        print("app/data.blood is up to date")
-    else:
-        OUT.write_text(new, encoding="utf-8", newline="\n")
-        print(f"wrote {OUT.name}, {len(new)} characters")
+    OUT.write_text(new, encoding="utf-8", newline="\n")
+    print(f"wrote {OUT.name}, {len(new)} characters")

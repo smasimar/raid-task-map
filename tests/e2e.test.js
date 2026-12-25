@@ -800,7 +800,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(marks() === 0 && w.localStorage.getItem("tqm.showLandmarks") === "false", "the option hides the landmark names and is kept");
   lm.checked = true; lm.dispatchEvent(new w.Event("change"));
   assert(marks() === allMarks, "and shows them again");
-  assert(text("#settings h2").join("|") === "TarkovTracker|Folders|Automatic actions|Updates|Status|Connections|Activity|About, credits and licenses", "the Settings tab has a heading for each group");
+  assert(text("#settings h2:not(.lanPart)").join("|") === "TarkovTracker|Folders|Automatic actions|Updates|Status|Connections|Activity|About, credits and licenses", "the Settings tab has a heading for each group");
   // updates: the page asks before it installs a new version
   const ubox = d.getElementById("updateBox");
   // patch notes load when the list is opened

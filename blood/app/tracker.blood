@@ -1,16 +1,8 @@
-/// Your progress on TarkovTracker: reads it every two minutes, and sends the changes that you make.
+/// The changes of your progress that go to TarkovTracker, and the requests to it.
 /// Changes wait in `state.json`, so a restart or a network fault does not lose them.
 namespace raidmap
 
 pub const TRACKER_URL: str = "https://api.tarkovtracker.org"
-/// The free plan allows 1000 reads a day.
-priv const READ_EVERY: f64 = 120.0
-/// Seconds without a new change before the changes are sent, so that fast clicks make one write.
-priv const WRITE_DELAY: f64 = 3.0
-/// Seconds that the notice of a refused change stays.
-priv const REFUSED_SHOW: f64 = 30.0
-priv const REFUSED: str = "TarkovTracker refused a change"
-
 @derive(std.Json, Eq)
 pub struct StepPatch {
     /// "completed" or "uncompleted".
@@ -59,32 +51,6 @@ pub fn Writes.sent(mut w: Writes, c: Update) {
         .Step { id, patch } => if w.objectives.lookup(id) == .Some(patch.clone()) { let _ = w.objectives.remove(id) }
         .Level { level } => if w.level.lookup("player") == .Some(level) { let _ = w.level.remove("player") }
     }
-}
-
-/// Shows a change before TarkovTracker has it.
-pub fn Progress.put(mut p: Progress, c: Update) {
-    match c {
-        .Task { id, state } => {
-            let m = p.tasks.lookup(id) ?? TaskMark { complete: false, failed: false, invalid: false }
-            m.complete = state == "completed"
-            m.failed = state == "failed"
-            p.tasks.insert(id.clone(), m)
-        }
-        .Step { id, patch } => {
-            let m = p.steps.lookup(id) ?? StepMark { complete: false, count: 0 }
-            if !patch.state.is_empty() { m.complete = patch.state == "completed" }
-            if patch.count is .Some(n) { m.count = n }
-            p.steps.insert(id.clone(), m)
-        }
-        .Level { level } => p.level = level
-    }
-}
-
-/// `p` with the changes that wait on top.
-pub fn Progress.with(p: Progress, w: Writes) -> Progress {
-    let out = p.clone()
-    for c in w.changes() { out.put(c) }
-    move out
 }
 
 fn Writes.changes(w: Writes) -> Vec<Update> {
@@ -141,247 +107,90 @@ pub fn calls_of(w: Writes) -> Vec<Call> {
 /// The answer to a call. Status 0: no answer, and `why` is the fault.
 pub struct Answer { status: u64, why: str = "", left: str = "", retry_after: f64 = 600.0 }
 
-pub struct Tracker {
-    url: str = "https://api.tarkovtracker.org"
-    /// By game mode.
-    tokens: Map<str, str>
-    /// Send the changes.
-    write: bool = false
-    /// Whether a token can write, by token. An unknown token counts as one that can.
-    rights: Map<str, bool>
-    rights_asked: str = ""
-    etag: str = ""
-    asked: bool = false
-    read_at: f64 = -1000.0
-    /// The result of the last read.
-    line: str = ""
-    bad: bool = false
-    sending: bool = false
-    changed_at: f64 = 0.0
-    retry_at: f64 = 0.0
-    backoff: f64 = 30.0
-    error: str = ""
-    error_until: f64 = 0.0
-    /// Writes that are left today.
-    left: str = ""
-}
-
-pub fn Tracker.new() -> Tracker { Tracker { tokens: Map.new(), rights: Map.new() } }
-
-pub fn Tracker.token(t: Tracker, mode: str) -> str { t.tokens.lookup(mode) ?? "" }
-
 pub fn State.pending(s: State) -> u64 {
     let n: u64 = 0
     for (_, w) in s.writes.entries() { n += w.count() }
     n
 }
 
-/// Starts the reads and writes that are due. True when a text changed.
-pub fn App.follow_tracker(mut a: App) -> bool {
-    let mode = a.desk.mode.clone()
-    let token = a.tracker.token(mode)
-    if !token.is_empty() {
-        if !a.tracker.asked && a.now - a.tracker.read_at >= READ_EVERY {
-            a.tracker.asked = true
-            a.tracker.read_at = a.now
-            let etag = if a.desk.base is .Some(_) { a.tracker.etag.clone() } else { "" }
-            a.ask(Job { url: "${a.tracker.url}/progress", want: .Progress { mode: move mode, token: token.clone(), etag: move etag } })
-        }
-        if a.tracker.rights_asked != token {
-            a.tracker.rights_asked = token.clone()
-            a.ask(Job { url: "${a.tracker.url}/token", want: .Rights { token: move token } })
-        }
+/// The elements of the list `key` with the changes of `sets` on top. An id that is not there gets a new element.
+priv fn with_changes(data: std.json.Cursor, key: str, sets: [(str, Vec<(str, str)>)]) -> str {
+    let out: Vec<str> = []
+    let there: Vec<str> = []
+    each(data, key) { row =>
+        let id = text_of(row, "id")
+        for s in sets { if s.0 == id {
+            there.push(id.clone())
+            out.push(with_fields(row, s.1))
+            return
+        } }
+        let raw: Option<str> = try { std.text.from_utf8_lossy(row.raw()?) }
+        out.push(raw ?? "null")
     }
-    if a.tracker.write && !a.tracker.sending && a.now - a.tracker.changed_at >= WRITE_DELAY && a.now >= a.tracker.retry_at {
-        for m in MODES {
-            let key = a.tracker.token(m)
-            let w = a.desk.state.writes.lookup(m) ?? Writes.new()
-            if key.is_empty() || w.count() == 0 { continue }
-            if a.tracker.error.starts_with(REFUSED) { a.tracker.error = "" }
-            a.tracker.sending = true
-            a.ask(Job { url: a.tracker.url.clone(), want: .Send { mode: m.clone(), token: move key, calls: calls_of(w) } })
-            break
-        }
-    }
-    if a.tracker.error.starts_with(REFUSED) && a.now >= a.tracker.error_until {
-        a.tracker.error = ""
-        return true
-    }
-    false
-}
-
-/// An answer of `/progress`.
-fn App.hear_progress(mut a: App, mode: str, answer: Answer, etag: str, progress: Option<Progress>) {
-    a.tracker.asked = false
-    if mode != a.desk.mode {
-        a.tracker.read_at = -1000.0
-        return
-    }
-    let have = a.desk.base is .Some(_)
-    let time = clock_of_day(a.now)
-    a.tracker.bad = true
-    if answer.status == 304 {
-        a.tracker.bad = false
-        a.tracker.line = "Progress checked $time"
-    } else if progress is .Some(p) {
-        a.tracker.bad = false
-        a.tracker.line = "Progress checked $time"
-        a.status.error = ""
-        a.tracker.etag = etag.clone()
-        a.desk.base = .Some(p.clone())
-        a.desk.refresh()
-        a.desk.drop_finished()
-        a.stale = true
-    } else if have && (answer.status == 0 || answer.status == 429 || answer.status >= 500) {
-        a.tracker.line = "TarkovTracker can't be reached. Showing the last progress it sent ($time)."
-    } else if answer.status == 0 { a.tracker.line = "Could not reach TarkovTracker: ${answer.why}" }
-    else { a.tracker.line = "TarkovTracker answered ${answer.status}: ${answer.why}" }
-    // the same fault comes again with each try: one line is enough
-    if a.tracker.bad {
-        let what = "${answer.status} ${answer.why}"
-        if what != a.status.error { a.note("tracker", a.tracker.line.clone(), true) }
-        a.status.error = move what
-    }
-}
-
-/// The answers to the first calls of `calls`. The worker stops at the first one that must wait.
-fn App.hear_sent(mut a: App, mode: str, calls: [Call], answers: [Answer]) {
-    a.tracker.sending = false
-    let any = false
-    let sent: u64 = 0
-    let before = a.tracker.error.clone()
-    for i in 0..answers.len() {
-        let r = answers[i]
-        if !r.left.is_empty() { a.tracker.left = r.left.clone() }
-        let refused = r.status == 400 || r.status == 404 || r.status == 413
-        if r.status == 200 || refused {
-            for c in calls[i].items {
-                if r.status == 200 && mode == a.desk.mode { if a.desk.base is .Some(_) {
-                    let p: Option<Progress> = .None
-                    std.mem.swap(mut p, mut a.desk.base)
-                    if move p is .Some(q) {
-                        q.put(c)
-                        a.desk.base = .Some(move q)
-                    }
-                } }
-                a.desk.change(.Sent { mode: mode.clone(), what: c.clone() })
-            }
-            if refused {
-                a.tracker.error = "$REFUSED: ${if r.why.is_empty() { "${r.status}" } else { r.why.clone() }}"
-                a.tracker.error_until = a.now + REFUSED_SHOW
-                a.note("tracker", "change refused and dropped (${r.status}): ${r.why}", true)
-            } else {
-                any = true
-                sent += calls[i].items.len()
-            }
-            continue
-        }
-        if r.status == 429 {
-            a.tracker.error = "TarkovTracker daily write limit reached. The changes are kept and sent later."
-            a.tracker.retry_at = a.now + std.f64.max(r.retry_after, 60.0)
-        } else {
-            let no_rights = r.status == 401 || r.status == 403
-            a.tracker.error = if r.status == 0 { "TarkovTracker not reachable: ${r.why}" }
-                else if no_rights { "TarkovTracker: the token is not valid or has no write permission. The changes are kept." }
-                else { "TarkovTracker: answer ${r.status}. The changes are kept." }
-            a.tracker.retry_at = a.now + if no_rights { 600.0 } else { a.tracker.backoff }
-            a.tracker.backoff = std.f64.min(a.tracker.backoff * 2.0, 600.0)
-        }
-        if a.tracker.error != before { a.note("tracker", a.tracker.error.clone(), true) }
-        return
-    }
-    if any {
-        a.note("tracker", "sent $sent ${if sent == 1 { "change" } else { "changes" }}${if a.tracker.left.is_empty() { "" } else { ", ${a.tracker.left} writes left today" }}", false)
-        a.tracker.backoff = 30.0
-        a.tracker.retry_at = 0.0
-        if a.desk.state.pending() == 0 && !a.tracker.error.starts_with(REFUSED) { a.tracker.error = "" }
-        // read the new progress now
-        a.tracker.read_at = -1000.0
-    }
-}
-
-/// Forgets the ticks of tasks that TarkovTracker shows as completed or failed.
-fn Desk.drop_finished(mut d: Desk) {
-    let gone: Vec<str> = []
-    for id in d.mine.list.selected { if d.mine.is_finished(id) { gone.push(id.clone()) } }
-    if gone.len() == 0 { return }
-    let mode = d.mode.clone()
-    d.change(.Tasks { mode: move mode, add: [], remove: move gone })
-}
-
-/// Progress can be changed.
-pub fn App.can_write(a: App) -> bool {
-    let token = a.tracker.token(a.desk.mode)
-    !token.is_empty() && a.tracker.write && (a.tracker.rights.lookup(token) ?? true)
-}
-
-/// Puts a change into the queue and shows it. Says why when progress cannot be changed.
-fn App.queue(mut a: App, move what: Update) {
-    let token = a.tracker.token(a.desk.mode)
-    if !a.can_write() {
-        a.desk.notice = if token.is_empty() { "Add a TarkovTracker token in Settings to change progress." }
-            else if !a.tracker.write { "To change progress, turn on \"Send task progress to TarkovTracker\" in Settings." }
-            else { "The TarkovTracker token has no \"Write progress\" permission. Create a new token and paste it in Settings." }
-        return
-    }
-    a.tracker.changed_at = a.now
-    let mode = a.desk.mode.clone()
-    a.desk.change(.Queue { mode: move mode, what: move what })
-    a.desk.drop_finished()
-}
-
-/// Sets how many of a step are done. A step with no count has the total 1.
-fn App.set_step(mut a: App, step: str, count: u64, total: u64) {
-    let n = std.num.min<u64>(count, total)
-    let patch = StepPatch { state: if n >= total { "completed" } else { "uncompleted" }, count: if total > 1 { .Some(n) } else { .None } }
-    a.queue(.Step { id: step.clone(), patch: move patch })
-}
-
-/// The number that you typed for a step or for your level.
-fn App.save_number(mut a: App) {
-    let text = a.desk.number.value.trim().clone()
-    let asking = a.desk.asking.clone()
-    a.desk.asking = .None
-    let n = std.num.parse_u64(text) catch { _ => {
-        a.desk.notice = "\"$text\" is not a whole number."
-        return
+    for s in sets { if !has(there, s.0) {
+        let fields: Vec<(str, str)> = [("id", quoted(s.0))]
+        fields.append_move(s.1.clone())
+        out.push(with_fields(std.json.Cursor.new(b"{}"), fields))
     } }
-    match asking {
-        .Count { step, total } => a.set_step(step, n, total)
-        .Level => {
-            if n < 1 || n > 79 { a.desk.notice = "The level must be from 1 to 79." }
-            else { a.queue(.Level { level: n }) }
+    "[${with_commas(out)}]"
+}
+
+/// An answer of `/progress` with the changes that wait on top, so the page shows a click at once and
+/// keeps it after a reload.
+pub fn overlay(body: str, w: Writes) -> str {
+    if w.count() == 0 { return body.clone() }
+    let root = std.json.Cursor.new(std.bytes.of_str(body))
+    let .Some(data) = child_of(root, "data") else { return body.clone() }
+    let tasks: Vec<(str, Vec<(str, str)>)> = []
+    let steps: Vec<(str, Vec<(str, str)>)> = []
+    let sets: Vec<(str, str)> = []
+    for c in w.changes() {
+        match c {
+            .Task { id, state } => tasks.push((id.clone(), [("complete", "${state == "completed"}"), ("failed", "${state == "failed"}")]))
+            .Step { id, patch } => {
+                let one: Vec<(str, str)> = []
+                if !patch.state.is_empty() { one.push(("complete", "${patch.state == "completed"}")) }
+                if patch.count is .Some(n) { one.push(("count", "$n")) }
+                steps.push((id.clone(), move one))
+            }
+            .Level { level } => sets.push(("playerLevel", "$level"))
         }
-        _ => ()
     }
+    if tasks.len() > 0 { sets.push(("tasksProgress", with_changes(data, "tasksProgress", tasks))) }
+    if steps.len() > 0 { sets.push(("taskObjectivesProgress", with_changes(data, "taskObjectivesProgress", steps))) }
+    with_fields(root, [("data", with_fields(data, sets))])
 }
 
-/// A task that ended in the game ends on TarkovTracker too.
-fn App.send_note(mut a: App, note: TaskNote, utc: f64) {
-    let mode = if note.mode.is_empty() { a.desk.mode.clone() } else { note.mode.clone() }
-    if utc <= a.desk.state.log_time || note.status is .Started || !a.tracker.write || a.tracker.token(mode).is_empty() { return }
-    a.tracker.changed_at = a.now
-    a.desk.change(.Queue { mode: move mode, what: .Task { id: note.id.clone(), state: if note.status is .Finished { "completed" } else { "failed" } } })
+test "changes that wait show on top of the progress" {
+    let w = Writes.new()
+    let body = "{\"data\":{\"tasksProgress\":[{\"id\":\"a\",\"complete\":false,\"x\":1},{\"id\":\"b\"}],\"playerLevel\":5},\"meta\":7}"
+    assert overlay(body, w) == body
+    w.put(.Task { id: "a", state: "completed" })
+    w.put(.Step { id: "o", patch: StepPatch { count: .Some(3) } })
+    w.put(.Level { level: 9 })
+    let c = std.json.Cursor.new(std.bytes.of_str(overlay(body, w)))
+    let d = c.field("data")?
+    assert number_of(d, "playerLevel") == .Some(9.0) && number_of(c, "meta") == .Some(7.0)
+    assert raw_of(d, "tasksProgress", "") == "[{\"id\":\"a\",\"x\":1,\"complete\":true,\"failed\":false},{\"id\":\"b\"}]"
+    assert raw_of(d, "taskObjectivesProgress", "") == "[{\"id\":\"o\",\"count\":3}]"
 }
-
-/// The line about changes that wait, or "".
-pub fn App.writes_line(a: App) -> str {
-    if !a.tracker.error.is_empty() { return a.tracker.error.clone() }
-    let n = a.desk.state.pending()
-    if n == 0 || !a.tracker.write { "" } else { "$n ${if n == 1 { "change" } else { "changes" }} to send…" }
-}
-
-pub fn clock_of_day(seconds: f64) -> str {
-    let s = std.f64.floor(seconds).to_u64() % 86_400
-    "${two(s / 3600)}:${two(s / 60 % 60)}:${two(s % 60)}"
-}
-
-fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 // ---------------------------------------------------------------- network
 
+/// Why a file did not come.
+pub struct NoFile { why: str }
+
+/// A file from the web.
+pub fn download(url: str) -> Vec<u8> needs { http.Client } fails { NoFile } {
+    let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 60_000 }).with_max_response_bytes(64 * 1024 * 1024)
+    let r = req.with_header("User-Agent", "RaidTaskMap/1.0 (local)") catch { _ => fail NoFile { why: "bad header" } }
+    let got = http.Client.execute(r) catch { e => fail NoFile { why: std.text.show(e) } }
+    if got.status != 200 { fail NoFile { why: "HTTP ${got.status}" } }
+    got.body.clone()
+}
+
 /// One request to TarkovTracker. A `body` makes it a POST.
-priv fn call(url: str, token: str, etag: str, body: Option<str>) -> http.ClientResponse needs { http.Client } fails { NoFile } {
+pub fn call(url: str, token: str, etag: str, body: Option<str>) -> http.ClientResponse needs { http.Client } fails { NoFile } {
     let req = if body is .Some(b) { http.ClientRequest.post(url).with_json_body(b) } else { http.ClientRequest.get(url) }
     let r = req.with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(16 * 1024 * 1024)
     r = r.with_bearer(token) catch { _ => fail NoFile { why: "the token has characters that are not allowed" } }
@@ -391,7 +200,7 @@ priv fn call(url: str, token: str, etag: str, body: Option<str>) -> http.ClientR
 }
 
 /// The text of a fault in an answer.
-priv fn fault_of(body: Vec<u8>) -> str {
+pub fn fault_of(body: Vec<u8>) -> str {
     let text = text_of(std.json.Cursor.new(body), "error")
     if text.is_empty() {
         let plain: Option<str> = try { std.text.from_utf8(body)?.clone() }
@@ -409,35 +218,18 @@ priv fn answer_of(r: http.ClientResponse) -> Answer {
     }
 }
 
-fn get_progress(url: str, mode: str, token: str, etag: str) -> Loaded needs { http.Client } {
-    let r = call(url, token, etag, .None) catch { e => return .Progress { mode: mode.clone(), answer: Answer { status: 0, why: e.why.clone() }, etag: "", progress: .None } }
-    let progress: Option<Progress> = if r.status == 200 { try { read_progress(r.body)? } } else { .None }
-    let answer = answer_of(r)
-    if r.status == 200 && progress is .None { answer.why = "unknown data" }
-    .Progress { mode: mode.clone(), answer: move answer, etag: r.headers.get("etag") ?? "", progress: move progress }
-}
-
 @derive(std.Json)
 priv struct TokenInfo { @std.Json(default: true) permissions: Vec<str> }
 
-fn get_rights(url: str, token: str) -> Loaded needs { http.Client } {
-    let r = call(url, token, "", .None) catch { _ => return .Rights { token: token.clone(), write: .None } }
-    let info: Option<TokenInfo> = if r.status == 200 { try { std.json.decode_bytes<TokenInfo>(r.body)? } } else { .None }
-    .Rights { token: token.clone(), write: if info is .Some(i) { .Some(has(i.permissions, "WP")) } else { .None } }
+/// Whether the token can write. `.None`: no answer.
+pub fn ask_rights(url: str, token: str) -> Option<bool> needs { http.Client } {
+    let r = call("$url/token", token, "", .None) catch { _ => return .None }
+    if r.status != 200 { return .Some(false) }
+    let info: Option<TokenInfo> = try { std.json.decode_bytes<TokenInfo>(r.body)? }
+    .Some(if info is .Some(i) { has(i.permissions, "WP") } else { false })
 }
 
-fn send_calls(url: str, mode: str, token: str, calls: [Call]) -> Loaded needs { http.Client } {
-    let answers: Vec<Answer> = []
-    for c in calls {
-        let a = post_one("$url${c.path}", token, c.body)
-        let stop = !(a.status == 200 || a.status == 400 || a.status == 404 || a.status == 413)
-        answers.push(move a)
-        if stop { break }
-    }
-    .Sent { mode: mode.clone(), calls: calls.to_vec(), answers: move answers }
-}
-
-priv fn post_one(url: str, token: str, body: str) -> Answer needs { http.Client } {
+pub fn post_one(url: str, token: str, body: str) -> Answer needs { http.Client } {
     let r = call(url, token, "", .Some(body.clone())) catch { e => return Answer { status: 0, why: e.why.clone() } }
     answer_of(r)
 }

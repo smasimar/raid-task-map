@@ -1,5 +1,5 @@
 /// The settings and the task list, in the same `config.json` and `state.json` files as the Python
-/// app, and the view of the window in `view.json`.
+/// app.
 namespace raidmap
 
 pub const MODES: [str; 3] = ["regular", "pve", "pvp-season"]
@@ -15,6 +15,9 @@ pub struct Config {
     @std.Json(rename: "autoTick") auto_tick: bool = true
     @std.Json(rename: "writeTT") write_tracker: bool = false
     @std.Json(rename: "autoUpdate") auto_update: bool = true
+    /// Other devices in the home network can open the page, with this key.
+    lan: bool = false
+    @std.Json(rename: "lanKey") lan_key: str = ""
     /// Earlier versions kept one token.
     @std.Json(rename: "token", omit_empty: true) old_token: Option<str> = .None
 }
@@ -131,6 +134,8 @@ pub enum Edit {
     Custom { mode: str, add: Vec<str>, remove: Vec<str> }
     /// A task message of the game. `tick` is false when the list must stay as it is.
     Note { note: TaskNote, utc: f64, mode: str, tick: bool }
+    /// The old task list of the browser is in this one now.
+    Migrated { mode: str }
     /// All task messages up to this time are in the list.
     Heard { utc: f64 }
     /// A change for TarkovTracker, and one that it has now.
@@ -148,6 +153,7 @@ pub fn State.apply(mut s: State, e: Edit) {
             if utc <= s.log_time { return }
             if tick { let _ = s.apply_note(note, utc, mode) } else { s.log_time = utc }
         }
+        .Migrated { mode } => { if !has(s.migrated, mode) { s.migrated.push(mode.clone()) } }
         .Heard { utc } => s.log_time = std.f64.max(s.log_time, utc)
         .Story { mode, done, undone, failed, unfailed } => s.tick_story(mode, done, undone, failed, unfailed)
         .Queue { mode, what } => {
@@ -193,48 +199,6 @@ pub fn State.tick_story(mut s: State, mode: str, done: [str], undone: [str], fai
     up.append_move(done.to_vec())
     s.story.insert(mode.clone(), changed(was, done, off))
     s.story_failed.insert(mode.clone(), changed(lost, failed, up))
-}
-
-// ---------------------------------------------------------------- window
-
-/// What the window keeps between two starts.
-@derive(std.Json)
-pub struct Prefs {
-    map: str = "customs"
-    photo: bool = false
-    @std.Json(default: true) layers: Layers
-    /// The mission cards: "across", "down" or "off", and the tasks whose card is closed.
-    cards: str = "across"
-    @std.Json(default: true) closed: Vec<str>
-    mini: bool = false
-    auto_map: bool = true
-    auto_view: bool = true
-    @std.Json(default: true) trail: Trail
-    tab: str = "tasks"
-    /// The Story tab: the selected chapter and ending route, and whether done steps are hidden.
-    chapter: str = ""
-    route: str = ""
-    hide_steps: bool = false
-    /// The Crafts tab: the order, the kind of flea price, trader prices, and the hidden stations.
-    craft_order: str = "Level"
-    lowest: bool = false
-    trader_prices: bool = true
-    @std.Json(default: true) no_station: Vec<str>
-    /// The Tasks tab: "mine", "all" or a trader id, the order, and the two switches.
-    who: str = "mine"
-    order: str = "Task lines"
-    hide_done: bool = true
-    only_active: bool = false
-    /// Names that you gave to tasks that the data does not have, by task id.
-    @std.Json(default: true) names: Map<str, str>
-    /// Such tasks that you removed: the old logs must not put them back.
-    @std.Json(default: true) hidden: Vec<str>
-}
-
-pub fn Prefs.new() -> Prefs { Prefs { layers: Layers {}, closed: [], no_station: [], trail: Trail.new(), names: Map.new(), hidden: [] } }
-
-pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
-    try { std.json.decode_bytes<T>(std.sys.Fs.read(path)?)? }
 }
 
 pub fn write_json<T: std.Json>(path: str, x: T) needs { std.sys.Fs } fails { std.sys.IoError } {

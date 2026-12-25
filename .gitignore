@@ -15,3 +15,5 @@ cache/
 .claude/
 # Blood build store
 .blood/
+# made by blood/embed.py from the page and the JSON files
+blood/app/data.blood

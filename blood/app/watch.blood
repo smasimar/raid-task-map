@@ -1,102 +1,255 @@
-/// Looks for new screenshots twice a second and for new log lines once a second.
+/// The work in the background: new screenshots, new log lines, and the changes for TarkovTracker.
 namespace raidmap
 
-pub struct WatchPlan { shots_dir: str, delete_shots: bool, logs_dir: str, state_path: str }
-
-/// Another program (the Python app) can look at the same screenshot before it goes.
+/// The Python app can look at the same screenshot before it goes.
 priv const KEEP_TURNS: u64 = 4
+/// Seconds without a new change before the changes are sent, so fast clicks make one write.
+priv const WRITE_DELAY: f64 = 3.0
+/// Seconds that the notice of a refused change stays in the top bar.
+priv const REFUSED_SHOW: f64 = 30.0
 
-/// Watches with the last plan that came.
-pub fn watch(first: WatchPlan, plans: std.sync.Channel<WatchPlan>, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    let plan = first.clone()
-    let told: Option<WatchStats> = .None
-    let stats = WatchStats { logs_dir: plan.logs_dir.clone() }
-    let shots = ShotWatcher.new(plan.shots_dir)
+/// Looks for screenshots twice a second and for log lines once a second, until the program stops.
+pub fn watch(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let shots = ShotWatcher.new("")
+    let told = false
     let state = GameState.new()
     let logs = LogFollower.new("")
+    let before: Option<(str, Raid)> = .None
     let old: Vec<(str, u64)> = []
     let turn: u64 = 0
-    let seen = stamp(plan.state_path)
     loop {
-        let came: Vec<WatchPlan> = []
-        plans.drain(mut came)
-        for p in came {
-            if p.shots_dir != plan.shots_dir { shots = ShotWatcher.new(p.shots_dir) }
-            old = []
-            plan = p.clone()
+        let (dir, remove, logs_dir, stop) = desk.with_mutex { c => (c.shots_dir(), c.config.delete_shots, c.logs_dir(), c.stop) }
+        if stop { return }
+        let now = utc_now()
+        let there = is_folder(dir)
+        if shots.folder != dir || told != there {
+            if shots.folder != dir { shots = ShotWatcher.new(dir) }
+            told = there
+            desk.with_mutex { c =>
+                c.stats.shots_found = there
+                c.note(now, "screenshots", if there { "watching $dir" } else { "folder not found: $dir" }, !there, "")
+            }
         }
         for name in shots.look() {
-            if read_shot(name) is .Some(at) {
-                let _ = done.send(.Shot { at })
-                if plan.delete_shots { old.push((name.clone(), turn + KEEP_TURNS)) }
+            let .Some(at) = read_shot(name) else { continue }
+            desk.with_mutex { c =>
+                c.position = position_json(at, name, now)
+                c.stats.shot_time = now
+                c.publish(c.position.clone())
+                c.note(now, "position", "${one_decimal(at.x)}, ${one_decimal(at.z)} from a screenshot", false, "")
             }
+            if remove { old.push(("$dir/$name", turn + KEEP_TURNS)) }
         }
         while old.len() > 0 && old[0].1 <= turn {
-            let path = "${plan.shots_dir}/${old[0].0}"
-            std.sys.Fs.remove(path) catch { _ => () }
+            std.sys.Fs.remove(old[0].0) catch { _ => () }
             let _ = old.try_remove(0)
         }
-        if turn % 2 == 0 && !plan.logs_dir.is_empty() { follow(plan.logs_dir, mut logs, mut state, mut stats, done) }
-        if turn % 2 == 0 {
-            if plan.logs_dir.is_empty() { stats.session = "" }
-            stats.logs_dir = plan.logs_dir.clone()
-            stats.shots_found = is_folder(plan.shots_dir)
-            if told != .Some(stats.clone()) {
-                told = .Some(stats.clone())
-                let _ = done.send(.Stats { stats: stats.clone() })
-            }
-        }
-        if turn % 2 == 1 {
-            let now = stamp(plan.state_path)
-            if now != seen {
-                seen = now
-                let read: Option<State> = try { read_state(plan.state_path)? }
-                if read is .Some(s) { let _ = done.send(.Lists { state: s.clone() }) }
-            }
-        }
+        if turn % 2 == 0 { follow(desk, logs_dir, mut logs, mut state, mut before) }
         turn += 1
         std.tasks.sleep(std.time.millis(500)) catch { _ => return }
     }
 }
 
-priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+pub fn position_json(at: Spot, name: str, now: f64) -> str {
+    "{\"type\":\"position\",\"x\":${at.x},\"y\":${at.y},\"z\":${at.z},\"rotation\":${at.turn},\"filename\":${quoted(name)},\"time\":$now}"
+}
+
+fn one_decimal(v: f64) -> str {
+    let n = std.f64.floor(std.f64.abs(v) * 10.0 + 0.5).to_u64()
+    "${if v < 0.0 && n > 0 { "-" } else { "" }}${n / 10}.${n % 10}"
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
     let all: Option<Vec<std.sys.DirEntry>> = try { std.sys.Fs.list(path)? }
     all is .Some(_)
 }
 
-/// The time and size of a file.
-priv fn stamp(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
-    try {
-        let s = std.sys.Fs.stat(path)?
-        (s.modified.ns, s.len)
-    }
+/// How the text about a refused change starts.
+priv const REFUSED: str = "TarkovTracker refused a change"
+
+pub fn game_json(mode: str, raid: str, session: str) -> str {
+    "{\"type\":\"game\",\"mode\":${text_or_null(mode)},\"raid\":$raid,\"session\":${text_or_null(session)}}"
 }
 
-priv fn follow(dir: str, mut logs: LogFollower, mut state: GameState, mut stats: WatchStats, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock } {
-    let session = newest_session(dir)
-    let first = session != logs.folder
+priv fn follow(desk: std.sync.Shared<std.sync.Mutex<Core>>, dir: str, mut logs: LogFollower, mut state: GameState, mut before: Option<(str, Raid)>) needs { std.sys.Fs, std.sys.Clock } {
+    let session = if dir.is_empty() { "" } else { newest_session(dir) }
+    let first = session != logs.folder || before is .None
+    let name = name_of_path(session)
+    let now = utc_now()
     if first {
         logs = LogFollower.new(session)
         state = GameState.new()
-        stats.session = session.clone()
-        stats.lines = 0
-        stats.files = 0
-        stats.seen = 0.0
+        desk.with_mutex { c =>
+            c.stats.lines = 0
+            c.stats.files = 0
+            c.stats.seen = 0.0
+            c.stats.session = name.clone()
+            if session.is_empty() { c.note(now, "logs", if dir.is_empty() { "the game's Logs folder was not found" } else { "no game logs found in $dir" }, true, "") }
+            else { c.note(now, "logs", "reading $name", false, "") }
+        }
     }
-    if session.is_empty() { return }
     let changed = first
-    let entries = logs.read()
-    if entries.len() > 0 {
-        stats.lines += entries.len()
-        stats.files = logs.files()
-        // lines that were in the files at the start count with their own time
-        stats.seen = if first { entries[entries.len() - 1].time } else { std.f64.floor(local_now()) }
+    if !session.is_empty() {
+        let entries = logs.read()
+        if entries.len() > 0 {
+            // lines that were in the files at the start count with their own time
+            let seen = if first { to_utc(entries[entries.len() - 1].time) } else { now }
+            let files = logs.files()
+            desk.with_mutex { c =>
+                c.stats.lines += entries.len()
+                c.stats.files = files
+                c.stats.seen = seen
+            }
+        }
+        for e in entries {
+            let done = state.handle(e)
+            if done.game { changed = true }
+            if done.task is .Some(n) {
+                let utc = to_utc(n.time)
+                desk.with_mutex { c => c.hear_task(now, n, utc) }
+            }
+        }
+        if state.expire(local_now()) { changed = true }
     }
-    for e in entries {
-        let c = state.handle(e)
-        if c.game { changed = true }
-        if c.task is .Some(n) { let _ = done.send(.Note { note: n.clone(), utc: to_utc(n.time) }) }
+    if !changed { return }
+    let raid = raid_json(state.raid)
+    let mode = state.mode.clone()
+    let r = state.raid.clone()
+    let was = before.clone()
+    desk.with_mutex { c =>
+        // the game runs in this mode: show it, if there is a token for it
+        if !mode.is_empty() && mode != c.mode() && !c.token(mode).is_empty() {
+            c.config.mode = mode.clone()
+            c.save_config(now)
+            c.note(now, "logs", "the game runs in $mode mode: showing that mode", false, "")
+            c.publish("{\"type\":\"config\"}")
+        }
+        let news = true
+        let phase: Phase = .Idle
+        if was is .Some(b) {
+            news = b.0 != mode
+            phase = b.1.phase
+        }
+        if news { c.note(now, "logs", "game mode: ${if mode.is_empty() { "not known yet" } else { mode.clone() }}", false, "") }
+        let step = true
+        if was is .Some(b) { step = b.1.phase != r.phase || b.1.side != r.side }
+        if step { c.note(now, "raid", raid_words(r, phase), false, ",\"raid\":$raid") }
+        let event = game_json(mode, raid, name)
+        if event != c.game {
+            c.game = event.clone()
+            c.publish(move event)
+        }
     }
-    if state.expire(local_now()) { changed = true }
-    if changed { let _ = done.send(.Game { mode: state.mode.clone(), raid: state.raid.clone() }) }
+    before = .Some((mode.clone(), r.clone()))
 }
+
+// ---------------------------------------------------------------- changes for TarkovTracker
+
+/// Sends the changes that wait, until the program stops.
+pub fn send_changes(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let now = utc_now()
+        let (due, stop) = desk.with_mutex { c =>
+            let w = c.writes
+            (c.config.write_tracker && c.state.pending() > 0 && now - w.changed_at >= WRITE_DELAY && now >= w.retry_at, c.stop)
+        }
+        if stop { return }
+        if due {
+            desk.with_mutex { c => if c.writes.error.starts_with(REFUSED) { c.writes.error = "" } }
+            for mode in MODES { if !send_mode(desk, mode) { break } }
+            desk.with_mutex { c => c.publish("{\"type\":\"progress\"}") }
+        }
+        let later = utc_now()
+        desk.with_mutex { c =>
+            if c.writes.error.starts_with(REFUSED) && later >= c.writes.error_until { c.writes.error = "" }
+            if c.writes.error != c.writes.told {
+                c.writes.told = c.writes.error.clone()
+                if !c.writes.error.is_empty() && !c.writes.error.starts_with(REFUSED) { c.note(later, "tracker", c.writes.error.clone(), true, "") }
+            }
+            let status = c.writes_json()
+            if status != c.writes.last {
+                c.writes.last = status.clone()
+                c.publish(move status)
+            }
+        }
+        std.tasks.sleep(std.time.millis(500)) catch { _ => return }
+    }
+}
+
+/// Sends the changes of one game mode. False: stop, the changes stay for a later try.
+priv fn send_mode(desk: std.sync.Shared<std.sync.Mutex<Core>>, mode: str) -> bool needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let (token, url, w) = desk.with_mutex { c => (c.token(mode), c.tracker_url.clone(), c.state.writes.lookup(mode) ?? Writes.new()) }
+    if token.is_empty() { return true }
+    for one in calls_of(w) {
+        let a = post_one("$url${one.path}", token, one.body)
+        let now = utc_now()
+        let go_on = desk.with_mutex { c => c.hear_sent(now, mode, one, a) }
+        if !go_on { return false }
+    }
+    true
+}
+
+/// The answer to one call. A refused change is dropped; after a 429 or a network fault all changes
+/// stay for a later try.
+fn Core.hear_sent(mut c: Core, now: f64, mode: str, call: Call, a: Answer) -> bool needs { std.sys.Fs } {
+    if !a.left.is_empty() { c.writes.left = a.left.clone() }
+    let refused = a.status == 400 || a.status == 404 || a.status == 413
+    if a.status == 200 || refused {
+        let edits: Vec<Edit> = []
+        for item in call.items { edits.push(.Sent { mode: mode.clone(), what: item.clone() }) }
+        c.change(now, edits)
+        if refused {
+            c.note(now, "tracker", "change refused and dropped (${a.status}): ${if a.why.is_empty() { call.path.clone() } else { a.why.clone() }}", true, "")
+            c.writes.error = "$REFUSED: ${if a.why.is_empty() { "${a.status}" } else { a.why.clone() }}"
+            c.writes.error_until = now + REFUSED_SHOW
+            return true
+        }
+        let n = call.items.len()
+        c.note(now, "tracker", "sent $n ${if n == 1 { "change" } else { "changes" }}${if c.writes.left.is_empty() { "" } else { " · ${c.writes.left} writes left today" }}", false, "")
+        c.writes.backoff = 30.0
+        c.writes.retry_at = 0.0
+        if c.state.pending() == 0 && !c.writes.error.starts_with(REFUSED) { c.writes.error = "" }
+        // the next read gets the new progress
+        c.progress.time = 0.0
+        return true
+    }
+    if a.status == 429 {
+        c.writes.error = "TarkovTracker daily write limit reached. The changes are kept and sent later."
+        c.writes.retry_at = now + std.f64.max(a.retry_after, 60.0)
+        return false
+    }
+    let no_rights = a.status == 401 || a.status == 403
+    c.writes.error = if a.status == 0 { "TarkovTracker not reachable: ${a.why}" }
+        else if no_rights { "TarkovTracker: the token is not valid or has no write permission. The changes are kept." }
+        else { "TarkovTracker: answer ${a.status}. The changes are kept." }
+    c.writes.retry_at = now + if no_rights { 600.0 } else { c.writes.backoff }
+    c.writes.backoff = std.f64.min(c.writes.backoff * 2.0, 600.0)
+    false
+}
+
+priv fn sent_one(status: u64) -> (Core, bool) needs { std.sys.Fs } {
+    let c = Core.new(Config.new(), State.new())
+    c.queue(1.0, "pve", .Task { id: "a", state: "completed" })
+    let calls = calls_of(c.state.writes.lookup("pve") ?? Writes.new())
+    let on = c.hear_sent(10.0, "pve", calls[0], Answer { status, why: "no such task", left: "9" })
+    (move c, on)
+}
+
+test "answers of TarkovTracker" {
+    provide { std.sys.MemFs } {
+        let (ok, on) = sent_one(200)
+        assert on && ok.state.pending() == 0 && ok.writes.error == "" && ok.writes.left == "9"
+        let _ = std.sys.Fs.remove("state.json")?
+        let (gone, on_two) = sent_one(404)
+        assert on_two && gone.state.pending() == 0 && gone.writes.error == "$REFUSED: no such task"
+        let _ = std.sys.Fs.remove("state.json")?
+        let (full, on_three) = sent_one(429)
+        assert !on_three && full.state.pending() == 1 && full.writes.retry_at == 610.0
+        let _ = std.sys.Fs.remove("state.json")?
+        let (down, on_four) = sent_one(0)
+        assert !on_four && down.state.pending() == 1 && down.writes.retry_at == 40.0 && down.writes.backoff == 60.0
+    }
+}
+
+test "one decimal" { assert one_decimal(-351.46) == "-351.5" && one_decimal(0.04) == "0.0" && one_decimal(-0.01) == "0.0" }

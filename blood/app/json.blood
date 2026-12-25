@@ -1,0 +1,93 @@
+/// Small helpers to read and to make JSON.
+namespace raidmap
+
+fn text_of(c: std.json.Cursor, key: str) -> str {
+    let found: Option<str> = try { c.field(key)?.as_str()? }
+    found ?? ""
+}
+
+fn texts_of(c: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let _ = try {
+        let all = c.field(key)?
+        while all.next_elem()? is .Some(e) { out.push(e.as_str()?) }
+    }
+    move out
+}
+
+fn number_of(c: std.json.Cursor, key: str) -> Option<f64> { try { c.field(key)?.as_f64()? } }
+
+fn child_of(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> { c.opt_field(key) catch { _ => .None } }
+
+fn flag(c: std.json.Cursor, key: str) -> bool { c.bool_or(key, false) catch { _ => false } }
+
+/// Calls `f` for each element of a list; not at all when the list is not there.
+fn each(c: std.json.Cursor, key: str, f: |std.json.Cursor| -> ()) {
+    let _ = try {
+        let all = c.field(key)?
+        while all.next_elem()? is .Some(e) { f(e) }
+    }
+}
+
+/// Calls `f` for each member of an object.
+fn each_member(c: std.json.Cursor, key: str, f: |str, std.json.Cursor| -> ()) {
+    let _ = try {
+        let all = c.field(key)?
+        while all.next_field()? is .Some(m) { f(std.text.from_utf8_lossy(m.key_raw), m.value) }
+    }
+}
+
+/// The value of `key` as JSON text, or `other`.
+fn raw_of(c: std.json.Cursor, key: str, other: str) -> str {
+    let found: Option<str> = try { std.text.from_utf8_lossy(c.field(key)?.raw()?) }
+    found ?? other.clone()
+}
+
+/// The bytes of a text.
+fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// The texts with a comma between them.
+fn with_commas(list: [str]) -> str {
+    let out = ""
+    for i in 0..list.len() {
+        if i > 0 { out.push(",") }
+        out.push(list[i])
+    }
+    move out
+}
+
+/// A text as JSON.
+fn quoted(s: str) -> str { std.json.encode(s) }
+
+/// The object `c` as JSON text, with other values for some keys. The values are JSON text.
+fn with_fields(c: std.json.Cursor, sets: [(str, str)]) -> str {
+    let out = "{"
+    let first = true
+    let _ = try {
+        let all = c.clone()
+        while all.next_field()? is .Some(m) {
+            let key = std.text.from_utf8_lossy(m.key_raw)
+            let old = true
+            for one in sets { if one.0 == key { old = false } }
+            if !old { continue }
+            if !first { out.push(",") }
+            first = false
+            out.push("\"$key\":")
+            out.push(std.text.from_utf8_lossy(m.value.raw()?))
+        }
+    }
+    for one in sets {
+        if !first { out.push(",") }
+        first = false
+        out.push("\"${one.0}\":")
+        out.push(one.1)
+    }
+    out.push("}")
+    move out
+}
+
+test "an object with other values" {
+    let c = std.json.Cursor.new(b"{\"a\": 1, \"b\": {\"x\": [2, 3]}, \"c\": \"t\\\"\"}")
+    assert with_fields(c, [("a", "5"), ("d", "true")]) == "{\"b\":{\"x\": [2, 3]},\"c\":\"t\\\"\",\"a\":5,\"d\":true}"
+    assert with_fields(std.json.Cursor.new(b"{}"), []) == "{}"
+}

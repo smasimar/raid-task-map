@@ -315,6 +315,9 @@
   #activity b { color:var(--text); font-weight:400; }
   #activity .err { color:var(--danger); }
   #settingsForm { max-width:860px; }
+  /* a phone or laptop in the home network cannot change the settings of the PC */
+  #app.remote .pcOnly, #app:not(.remote) #remoteNote, #app:not(.has-lan) .lanPart { display:none !important; }
+  .lanAddress { display:inline-block; margin:4px 0; padding:2px 8px; border:1px solid var(--line); border-radius:6px; font:14px/1.6 ui-monospace, Consolas, monospace; color:var(--text); user-select:all; }
   #settings #aboutTitle { padding-top:16px; }
   #about.sbox { margin-bottom:0; }
   #layersPanel { grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:8px; width:300px; display:none;
@@ -344,6 +347,40 @@
   #updateBox .row { justify-content:flex-end; margin:0; }
   .ok { color:var(--pmc); } .bad { color:var(--danger); }
   details summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:6px; }
+  /* a phone: the tabs that are not open show only their icon, and lists go below each other */
+  @media (max-width:700px) {
+    #app { grid-template-columns:minmax(0, 1fr); }
+    header { padding:6px 8px; gap:6px 8px; }
+    header h1 { display:none; }
+    #brand { flex:1 1 100%; } #tabs { flex:1; margin-right:0; }
+    .tab { flex:1; justify-content:center; height:38px; padding:0 14px 0 8px; margin-right:-8px; font-size:0; }
+    .tab.on { flex:2; font-size:13px; }
+    .tab svg { width:18px; height:18px; }
+    .tab .beta { display:none; }
+    #maptools { flex:1 1 100%; gap:6px; }
+    #maptools select { flex:1 1 90px; min-width:0; }
+    #maptools button { padding:5px 7px; }
+    .floorbtn { margin-left:0; } .toolsep { display:none; }
+    header #info, header.two-rows #info { order:5; flex:0 1 auto; min-width:0; max-width:100%; justify-content:flex-start; }
+    header #status, header.two-rows #status { order:6; flex:1 1 90px; }
+    #tvBody, #storyBody { flex-direction:column; }
+    #traderList { width:auto; display:flex; overflow-x:auto; padding:6px 8px; border-right:0; border-bottom:1px solid var(--line); }
+    #traderList .tbtn { width:auto; flex:none; }
+    .tbtn.sep, .tbtn.sep.line { margin-top:0; } .tbtn.sep.line::before { display:none; }
+    #taskLines { padding:8px 8px 40px; }
+    .tobj { margin-left:10px; }
+    #tvTop { padding:6px 8px; gap:6px 10px; }
+    #taskSearch { flex:1 1 150px; width:auto; }
+    #storyBody { align-items:stretch; gap:8px; }
+    #storyNav { position:static; flex-direction:row; overflow-x:auto; }
+    .ctile { width:48px; height:48px; flex:none; }
+    #story, #crafts, #settings { padding-left:10px; padding-right:10px; }
+    #crafts { overflow-x:auto; }
+    .conn { flex-wrap:wrap; } .conn .name { width:auto; flex:1; } .conn .detail { order:5; flex:1 1 100%; }
+    #app.view-mission-h #mission { max-height:30vh; }
+    #app.view-mission-v #questList { width:min(290px, 60vw); }
+    #miniExit { opacity:.85; padding:6px 12px; }   /* a finger does not hover */
+  }
 </style>
 </head>
 <body>
@@ -392,7 +429,7 @@
         <input type="text" id="addTask" list="allTasks" placeholder="Add a task by name…" title="Ticks a task by its name. A task that is not in the game data yet is added as plain text, with no steps or markers.">
         <button id="addTaskBtn">Add</button>
         <datalist id="allTasks"></datalist>
-        <button id="pastLogsBtn" title="Find the tasks you accepted before this app ran, from the game's old log files">Read past logs</button>
+        <button class="pcOnly" id="pastLogsBtn" title="Find the tasks you accepted before this app ran, from the game's old log files">Read past logs</button>
       </div>
     </div>
     <div id="tvBody">
@@ -402,21 +439,24 @@
   </aside>
   <section id="settings">
   <form id="settingsForm">
+    <p class="hint" id="remoteNote">This device shows the map of the PC. Change the other settings on the PC.</p>
     <h2>TarkovTracker</h2>
     <div class="sbox">
+      <div class="pcOnly">
       <label for="tokenInput">TarkovTracker.org API token</label>
       <input type="password" id="tokenInput" placeholder="PVP_… or PVE_…  (leave empty to keep the current one)" autocomplete="off">
       <div class="hint" id="tokenHint"></div>
       <div class="row" id="modeRow" style="margin-top:6px"><label for="modeSelect" style="margin:0">Game mode</label> <select id="modeSelect" title="While the game is running, the app uses the game's mode"></select></div>
       <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="writeTT"> Send task progress to TarkovTracker</label>
       <div class="hint" id="writeHint"></div>
+      </div>
       <div class="row" style="margin-top:10px">
         <button type="button" id="refreshBtn">↻ Refresh progress</button>
         <span class="hint" style="margin:0">Reads your progress from TarkovTracker now. The app also reads it every 2 minutes.</span>
       </div>
     </div>
-    <h2>Folders</h2>
-    <div class="sbox">
+    <h2 class="pcOnly">Folders</h2>
+    <div class="sbox pcOnly">
       <label for="shotsInput">EFT screenshots folder</label>
       <input type="text" id="shotsInput">
       <div class="hint" id="shotsHint"></div>
@@ -427,12 +467,18 @@
     </div>
     <h2>Automatic actions</h2>
     <div class="sbox">
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoTick"> Tick a task when you accept it in the game, and untick it when you complete or fail it</label>
+      <label class="row pcOnly" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoTick"> Tick a task when you accept it in the game, and untick it when you complete or fail it</label>
       <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoMap"> Select the map when a raid loads</label>
       <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoView"> Open the Map tab when a raid loads, and go back to the Tasks tab after it</label>
     </div>
-    <h2>Updates</h2>
-    <div class="sbox">
+    <h2 class="lanPart">Other devices</h2>
+    <div class="sbox lanPart">
+      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="lanOn"> Show the map on a phone or laptop in your home network</label>
+      <div class="hint" id="lanHint"></div>
+      <div class="row" id="lanKeyRow" style="margin-top:6px"><button type="button" id="lanNewKey" title="Devices that have the old key must type the new one">New key</button></div>
+    </div>
+    <h2 class="pcOnly">Updates</h2>
+    <div class="sbox pcOnly">
       <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoUpdate"> Look for a new version on GitHub when the app starts</label>
       <div class="row" style="margin-top:6px">
         <button type="button" id="checkUpdate">Check for updates</button>
@@ -459,7 +505,7 @@
       <h2 style="margin:0">Activity</h2>
       <span style="margin-left:auto"></span>
       <button type="button" id="copyActivity" title="Copy the activity lines">Copy</button>
-      <button type="button" id="openLogs" title="Open the game's Logs folder in Windows Explorer">Open logs folder</button>
+      <button type="button" class="pcOnly" id="openLogs" title="Open the game's Logs folder in Windows Explorer">Open logs folder</button>
     </div>
     <div id="activity"></div>
   </div>
@@ -2048,7 +2094,24 @@ function onEvent(ev) {
 function connectEvents() {
   const es = new EventSource("/api/events");
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (e) { console.warn(e); } };
-  es.onerror = () => setStatus("Lost the connection to the app. Is raid_task_map.py still running?", true);
+  es.onopen = () => { if (S.lost) { S.lost = false; catchUp(); } };
+  es.onerror = () => {
+    S.lost = true;
+    setStatus("Lost the connection to the app. Is it still running?", true);
+    if (es.readyState === 2) setTimeout(connectEvents, 5000);   // the browser gave up
+  };
+}
+// Reads what changed while there was no connection: a phone closes it when its screen goes off.
+async function catchUp() {
+  setStatus("Connected again.");
+  try {
+    await applyConfig(await getJSON("/api/config"));
+    await loadQuests();
+    const state = await getJSON("/api/state");
+    if (state.game) await applyGame(state.game);
+    if (state.position && (state.position.time || 0) > (S.player?.time || 0)) onEvent(state.position);
+    onWrites(await getJSON("/api/writes"));
+  } catch (e) { setStatus(e.message, true); }
 }
 
 // ------------------------------------------------------------------ game state from the log files
@@ -2236,10 +2299,30 @@ function fillSettings() {
   $("logsHint").innerHTML = c.logsDirExists ? `<span class="ok">Reading ${esc(c.logsDirActive)}</span>` : `<span class="bad">Game logs not found.</span> Type the path of the Logs folder in the game folder.`;
   $("autoTick").checked = c.autoTick !== false;
   $("autoUpdate").checked = c.autoUpdate !== false;
+  S.lanShown = null;
+  fillLan();
   $("autoMap").checked = store.get("autoMap", true);
   $("autoView").checked = store.get("autoView", true);
 }
+// The part about other devices. Only the program for Windows has it, and only for the browser on the PC.
+function fillLan() {
+  const lan = S.cfg?.lan;
+  $("app").classList.toggle("remote", !!S.cfg?.remote);
+  $("app").classList.toggle("has-lan", !!lan);
+  if (!lan) return;
+  if (S.lanShown !== lan.on) { $("lanOn").checked = lan.on; S.lanShown = lan.on; }   // an event does not undo a click that is not saved
+  $("lanKeyRow").style.display = lan.on ? "" : "none";
+  const bare = (u) => esc(u.replace(/\/$/, ""));
+  $("lanHint").innerHTML = !lan.on ? "Off: only this PC can open the page. On: a device in your network can open it too, with a key."
+    : lan.error ? `<span class="bad">Not open: ${esc(lan.error)}</span>`
+    : !lan.open ? "Opening…"
+    : !lan.urls.length ? `<span class="bad">This PC has no address in a home network.</span>`
+    : `On the device, open <span class="lanAddress">${bare(lan.urls[0])}</span> and type the key <span class="lanAddress">${esc(lan.key)}</span>.`
+      + (lan.urls.length > 1 ? `<br>If that address does not answer, try ${lan.urls.slice(1).map(bare).join(" or ")}.` : "")
+      + `<br>The first time, Windows asks about the firewall: allow private networks. The device can tick tasks and mark steps, but it cannot change the settings.`;
+}
 async function saveSettings() {
+  if (S.cfg?.remote) { store.set("autoMap", $("autoMap").checked); store.set("autoView", $("autoView").checked); return; }
   const body = { screenshotsDir: $("shotsInput").value, deleteScreenshots: $("deleteShots").checked, logsDir: $("logsInput").value, autoTick: $("autoTick").checked, autoUpdate: $("autoUpdate").checked };
   store.set("autoMap", $("autoMap").checked);
   store.set("autoView", $("autoView").checked);
@@ -2247,6 +2330,7 @@ async function saveSettings() {
   if (tok) body.token = tok;
   body.writeTT = $("writeTT").checked;
   if ($("modeSelect").value) body.mode = $("modeSelect").value;
+  if (S.cfg?.lan) body.lan = $("lanOn").checked;
   const r = await postJSON("/api/config", body);
   await applyConfig(await r.json());
 }
@@ -2255,6 +2339,7 @@ async function applyConfig(cfg) {
   S.cfg = cfg;
   S.mode = cfg.gameMode;
   S.progressJson = null;
+  fillLan();
   if (S.mode !== prevMode) { await loadGameData(); await loadQuests(); populateMapSelect(); populateTaskSearch(); await showMap(S.current?.key); if ($("app").dataset.tab === "crafts") loadCrafts(); if ($("app").dataset.tab === "story") loadStory(); }
   if (S.cfg.hasToken) await loadProgress(); else renderTasks();
 }
@@ -2597,14 +2682,15 @@ function populateMapSelect() {
 
 // ------------------------------------------------------------------ boot
 // ------------------------------------------------------------------ updates from GitHub
-// The helper looks for a newer commit when it starts (if Settings allow it) or when you click
+// The helper looks for a newer version when it starts (if Settings allow it) or when you click
 // "Check for updates". The page asks before it installs anything.
-const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : "unknown");
+const shortSha = (v) => (v ? (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : String(v)) : "unknown");   // a commit, or a version
 function onUpdate(st) {
   if (!st || !st.state) return;
   const before = S.update;
   S.update = st;
   if (before && before.startedAt && st.startedAt > before.startedAt) return location.reload();   // the app started again
+  if (S.cfg?.remote) return;   // the PC asks
   const box = $("updateBox");
   const ask = st.state === "available" && S.updateDismissed !== st.remote;
   const news = st.behind ? `${st.behind} new ${st.behind === 1 ? "change" : "changes"}` : st.changed?.length ? `${st.changed.length} changed ${st.changed.length === 1 ? "file" : "files"}` : "";
@@ -2658,14 +2744,15 @@ async function restartApp() {
     const st = await getJSON("/api/update").catch(() => null);
     if (st && st.startedAt > old) return location.reload();
   }
-  $("updateBox").innerHTML = `<b>The app did not start again.</b><div class="msg">Run <code>py raid_task_map.py</code> in the app folder.</div>`;
+  $("updateBox").innerHTML = `<b>The app did not start again.</b><div class="msg">Start it again by hand.</div>`;
 }
 async function boot() {
   try {
     S.cfg = await getJSON("/api/config");
+    fillLan();
     getJSON("/api/update").then(onUpdate).catch(() => {});
   } catch (e) {
-    setStatus("Run raid_task_map.py and open http://localhost:3000. The page does not work when you open it as a file.", true);
+    setStatus("Start Raid Task Map and open http://localhost:3000. The page does not work when you open it as a file.", true);
     return;
   }
   S.mode = S.cfg.gameMode;
@@ -2826,6 +2913,7 @@ $("settingsForm").addEventListener("submit", async (e) => {
 $("openGithub").addEventListener("click", () => window.open("https://github.com/smasimar/raid-task-map", "_blank", "noopener"));
 $("patchNotes").addEventListener("toggle", () => { if ($("patchNotes").open && !S.notesLoaded) loadNotes(); });
 $("checkUpdate").addEventListener("click", () => { S.updateDismissed = null; postJSON("/api/update/check", {}).then((r) => r.json()).then(onUpdate).catch(() => {}); });
+$("lanNewKey").addEventListener("click", async () => { await applyConfig(await (await postJSON("/api/config", { newLanKey: true })).json()); });
 $("cancelSettings").addEventListener("click", () => { fillSettings(); $("savedNote").textContent = ""; });
 $("viewBtn").addEventListener("click", () => setView(VIEWS[(VIEWS.findIndex((x) => x[0] === $("app").dataset.view) + 1) % VIEWS.length][0]));
 boot();

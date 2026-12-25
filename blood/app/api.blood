@@ -1,0 +1,521 @@
+/// The answers of the server: the same paths and JSON as `raid_task_map.py`.
+namespace raidmap
+
+/// Seconds that an answer of `/progress` is used again; the second is for the Refresh button.
+priv const PROGRESS_AGE: f64 = 60.0
+priv const FORCED_AGE: f64 = 5.0
+/// The averages of the flea market change slowly. The chapters change only with a game patch.
+priv const CRAFTS_AGE: f64 = 28_800.0
+priv const STORY_AGE: f64 = 86_400.0
+
+pub const GET_PATHS: [str; 14] = [
+    "/", "/index.html", "/maps.json", "/api/app", "/api/config", "/api/state", "/api/quests", "/api/writes", "/api/status"
+    "/api/progress", "/api/crafts", "/api/story", "/api/update", "/api/update/notes"
+]
+pub const POST_PATHS: [str; 14] = [
+    "/api/config", "/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"
+    "/api/past-logs", "/api/open-logs", "/api/update/check", "/api/update/apply", "/api/update/restart"
+    "/api/test-position", "/api/test-task", "/api/test-game"
+]
+/// What another device can change: your progress and your lists, not the settings of the PC.
+pub const REMOTE_POSTS: [str; 5] = ["/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"]
+
+pub struct Reply { status: u16, body: str, kind: str = "application/json; charset=utf-8", stale: bool = false }
+
+fn ok(body: str) -> Reply { Reply { status: 200, body: body.clone() } }
+fn fault(status: u16, why: str) -> Reply { Reply { status, body: "{\"error\":${quoted(why)}}" } }
+
+/// The value of `key` in "a=1&b=2". The values that the page sends need no decoding.
+fn query_value(query: str, key: str) -> str {
+    for part in query.split("&") { if part.starts_with("$key=") { return part[key.len() + 1..part.len()].clone() } }
+    ""
+}
+
+// ---------------------------------------------------------------- GET
+
+pub fn answer_get(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, path: str, query: str) -> Reply
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+{
+    match path {
+        "/" | "/index.html" => {
+            let file = desk.with_mutex { c => c.page_file.clone() }
+            let page = DATA_PAGE.clone()
+            if !file.is_empty() {
+                let own: Option<Vec<u8>> = try { std.sys.Fs.read(file)? }
+                if own is .Some(b) { page = std.text.from_utf8_lossy(b) }
+            }
+            Reply { status: 200, body: move page, kind: "text/html; charset=utf-8" }
+        }
+        "/maps.json" => ok(DATA_MAPS)
+        "/api/app" => ok("{\"app\":\"raid-task-map\",\"version\":\"$VERSION\"}")
+        "/api/config" => ok(config_json(desk, remote))
+        "/api/state" => ok(desk.with_mutex { c => "{\"position\":${c.position},\"game\":${c.game}}" })
+        "/api/quests" => ok(desk.with_mutex { c => "{\"modes\":${std.json.encode(c.state.modes)},\"migrated\":${std.json.encode(c.state.migrated)}}" })
+        "/api/writes" => ok(desk.with_mutex { c => c.writes_json() })
+        "/api/status" => {
+            let now = utc_now()
+            let mode = desk.with_mutex { c => c.mode() }
+            look_up(desk, "crafts", mode)
+            look_up(desk, "story", mode)
+            ok(desk.with_mutex { c => c.status_json(now, remote) })
+        }
+        "/api/progress" => progress(desk, query_value(query, "force") == "1")
+        "/api/update" => ok(desk.with_mutex { c => c.update_json() })
+        "/api/update/notes" => {
+            let url = desk.with_mutex { c => c.renew.url.clone() }
+            let notes = notes_json(url) catch { e => return fault(502, "Could not load the patch notes: ${e.why}") }
+            ok(notes)
+        }
+        "/api/crafts" => {
+            let mode = query_value(query, "mode")
+            if !has(MODES, mode) { return fault(400, "unknown game mode") }
+            let data = saved(desk, "crafts", mode, query_value(query, "force") == "1") catch { e => return fault(502, "Could not load the crafts from tarkov.dev: ${e.why}") }
+            ok(data)
+        }
+        "/api/story" => {
+            let mode = query_value(query, "mode")
+            if !has(MODES, mode) { return fault(400, "unknown game mode") }
+            let data = saved(desk, "story", mode, query_value(query, "force") == "1") catch { e => return fault(502, "Could not load the story chapters from TarkovTracker.org: ${e.why}") }
+            let marks = desk.with_mutex { c => c.story_marks(mode) }
+            ok("${data[0..data.len() - 1]},$marks,\"routes\":$DATA_ROUTES}")
+        }
+        _ => fault(404, "not found")
+    }
+}
+
+/// The settings for the page. Another device gets no paths, keys or parts of a token.
+fn config_json(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool) -> str needs { http.Client, std.sys.Fs } {
+    let (token, url, asked) = desk.with_mutex { c =>
+        let token = c.token(c.mode())
+        (token.clone(), c.tracker_url.clone(), !c.config.write_tracker || token.is_empty() || c.rights.contains(token))
+    }
+    // the check costs one request, so it is made only when the changes are sent
+    if !asked { if ask_rights(url, token) is .Some(can) { desk.with_mutex { c => c.rights.insert(token.clone(), can) } } }
+    let (shots, logs) = desk.with_mutex { c => (c.shots_dir(), c.logs_dir()) }
+    let shots_there = is_folder(shots)
+    let logs_there = is_folder(logs)
+    desk.with_mutex { c =>
+        let g = c.config
+        let mode = c.mode()
+        let hints = ""
+        for (m, t) in g.tokens.entries() {
+            if !hints.is_empty() { hints.push(",") }
+            hints.push("${quoted(m)}:${quoted(if remote { "saved" } else { token_hint(t) })}")
+        }
+        let can = if g.write_tracker && c.rights.lookup(token) is .Some(yes) { "$yes" } else { "null" }
+        let both = "\"hasToken\":${!token.is_empty()},\"gameMode\":${quoted(mode)},\"tokens\":{$hints},\"deleteScreenshots\":${g.delete_shots},\"autoTick\":${g.auto_tick},\"writeTT\":${g.write_tracker},\"autoUpdate\":${g.auto_update},\"canWrite\":$can,\"screenshotsDirExists\":$shots_there,\"logsDirExists\":$logs_there"
+        if remote { return "{$both,\"remote\":true,\"tokenHint\":\"\",\"screenshotsDir\":\"\",\"logsDir\":\"\",\"logsDirActive\":\"\"}" }
+        let urls: Vec<str> = []
+        for a in c.addresses { urls.push(quoted("http://$a:${lan_port(c.port)}/")) }
+        "{$both,\"remote\":false,\"tokenHint\":${quoted(if token.is_empty() { "" } else { token_hint(token) })},\"screenshotsDir\":${quoted(shots)},\"logsDir\":${quoted(g.logs_dir)},\"logsDirActive\":${quoted(logs)},\"lan\":{\"on\":${g.lan},\"open\":${c.lan_open},\"key\":${quoted(g.lan_key)},\"urls\":[${with_commas(urls)}],\"error\":${quoted(c.lan_error)}}}"
+    }
+}
+
+/// Other devices use the next port: so the server always knows whether a request comes from the PC.
+pub fn lan_port(port: u16) -> u16 { if port < 65_535 { port + 1 } else { port - 1 } }
+
+fn Core.status_json(c: Core, now: f64, remote: bool) -> str {
+    let s = c.stats
+    let mode = c.mode()
+    let token = c.token(mode)
+    let can = if c.rights.lookup(token) is .Some(yes) { "$yes" } else { "null" }
+    let shot = if s.shot_time > 0.0 { time_or_null(s.shot_time) } else if c.position == "null" { "null" } else { raw_of(std.json.Cursor.new(std.bytes.of_str(c.position)), "time", "null") }
+    let good = if s.tracker_ok is .Some(yes) { "$yes" } else { "null" }
+    "{\"logLines\":${s.lines},\"logSeen\":${time_or_null(s.seen)},\"logFiles\":${s.files},\"session\":${text_or_null(s.session)},\"logsFound\":${!s.session.is_empty()},\"shotsFound\":${s.shots_found},\"shotTime\":$shot,\"trackerTime\":${time_or_null(s.tracker_time)},\"trackerOk\":$good,\"trackerError\":${text_or_null(s.tracker_error)},\"now\":$now,\"mode\":${quoted(mode)},\"hasToken\":${!token.is_empty()},\"writeTT\":${c.config.write_tracker},\"canWrite\":$can,\"writes\":${c.writes_json()},\"game\":${c.game},\"logsDir\":${quoted(if remote { "" } else { c.logs_dir() })},\"activity\":[${with_commas(c.activity)}],\"flea\":${saved_status(c.crafts.lookup(mode), CRAFTS_AGE)},\"story\":${saved_status(c.story.lookup(mode), STORY_AGE)}}"
+}
+
+priv fn saved_status(s: Option<Saved>, age: f64) -> str {
+    let .Some(d) = s else { return "{\"busy\":false,\"maxAge\":$age,\"error\":null,\"errorTime\":null}" }
+    "{\"busy\":${d.busy},\"maxAge\":$age,\"error\":${text_or_null(d.error)},\"errorTime\":${time_or_null(d.error_time)}${d.counts}}"
+}
+
+// ---------------------------------------------------------------- saved data: crafts and story
+
+priv fn Core.book(c: Core, what: str, mode: str) -> Saved {
+    (if what == "crafts" { c.crafts.lookup(mode) } else { c.story.lookup(mode) }) ?? Saved {}
+}
+
+priv fn Core.keep(mut c: Core, what: str, mode: str, move s: Saved) {
+    if what == "crafts" { c.crafts.insert(mode.clone(), move s) } else { c.story.insert(mode.clone(), move s) }
+}
+
+/// The numbers for the status, as JSON members with a comma before each.
+fn counts_of(what: str, body: str, fetched: f64) -> str {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    let items: u64 = 0
+    let crafts: u64 = 0
+    let chapters: u64 = 0
+    let steps: u64 = 0
+    each_member(c, "prices") { _, _ => items += 1 }
+    each(c, "crafts") { _ => crafts += 1 }
+    each(c, "chapters") { one =>
+        chapters += 1
+        each(one, "steps") { _ => steps += 1 }
+    }
+    let more = if what == "story" { ",\"chapters\":$chapters,\"steps\":$steps" } else { "" }
+    ",\"fetched\":$fetched,\"items\":$items,\"crafts\":$crafts$more"
+}
+
+/// Reads the file of an earlier download, one time.
+priv fn look_up(desk: std.sync.Shared<std.sync.Mutex<Core>>, what: str, mode: str) needs { std.sys.Fs } {
+    let looked = desk.with_mutex { c => c.book(what, mode).looked }
+    if looked { return }
+    let read: Option<Vec<u8>> = try { std.sys.Fs.read("cache/$what-$mode.json")? }
+    let fetched = 0.0
+    let body = ""
+    if read is .Some(b) {
+        let whole: Option<bool> = try {
+            let _ = std.json.Cursor.new(b).raw()?
+            true
+        }
+        if whole is .Some(_) {
+            body = std.text.from_utf8_lossy(b).trim().clone()
+            fetched = number_of(std.json.Cursor.new(b), "fetched") ?? 0.0
+        }
+        if fetched == 0.0 || !body.ends_with("}") { body = "" }
+    }
+    let counts = if body.is_empty() { "" } else { counts_of(what, body, fetched) }
+    desk.with_mutex { c =>
+        let s = c.book(what, mode)
+        if s.looked { return }
+        s.looked = true
+        s.fetched = fetched
+        s.body = body.clone()
+        s.counts = counts.clone()
+        c.keep(what, mode, move s)
+    }
+}
+
+/// The data of a game mode: a new download when the saved data is too old or `force` is set. When
+/// that fails, the old data comes back with "stale": true. Two pages that ask at the same time cause
+/// one download.
+fn saved(desk: std.sync.Shared<std.sync.Mutex<Core>>, what: str, mode: str, force: bool) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NoFile }
+{
+    look_up(desk, what, mode)
+    let start = utc_now()
+    let age = if what == "crafts" { CRAFTS_AGE } else { STORY_AGE }
+    loop {
+        let now = utc_now()
+        // 0: use the saved data. 1: download. 2: another request downloads it now.
+        let (turn, body) = desk.with_mutex { c =>
+            let s = c.book(what, mode)
+            if s.busy { return (2u64, "") }
+            if !s.body.is_empty() && (s.fetched >= start || !force && now - s.fetched < age) { return (0u64, s.body.clone()) }
+            if s.error_time >= start && !s.body.is_empty() { return (0u64, stale_of(s.body)) }
+            s.busy = true
+            c.keep(what, mode, move s)
+            (1u64, "")
+        }
+        if turn == 0 { return body }
+        if turn == 1 { break }
+        std.tasks.sleep(std.time.millis(100)) catch { _ => fail NoFile { why: "the program stops" } }
+    }
+    let now = utc_now()
+    let got: Result<str, NoFile> = try { if what == "crafts" { build_crafts(mode, now)? } else { build_story(mode, now)? } }
+    match got {
+        .Ok(body) => {
+            let counts = counts_of(what, body, now)
+            let _ = try {
+                std.sys.Fs.make_dir_all("cache")?
+                std.sys.Fs.write_atomic("cache/$what-$mode.json", std.bytes.of_str(body))?
+            }
+            desk.with_mutex { c => c.keep(what, mode, Saved { body: body.clone(), fetched: now, looked: true, counts: counts.clone() }) }
+            body.clone()
+        }
+        .Err(e) => {
+            let later = utc_now()
+            let old = desk.with_mutex { c =>
+                let s = c.book(what, mode)
+                s.busy = false
+                s.error = e.why.clone()
+                s.error_time = later
+                let body = s.body.clone()
+                c.keep(what, mode, move s)
+                body
+            }
+            if old.is_empty() { fail NoFile { why: e.why.clone() } }
+            stale_of(old)
+        }
+    }
+}
+
+priv fn stale_of(body: str) -> str { "${body[0..body.len() - 1]},\"stale\":true}" }
+
+// ---------------------------------------------------------------- progress
+
+/// Your progress on TarkovTracker, with the changes that wait on top. Several pages share one read.
+fn progress(desk: std.sync.Shared<std.sync.Mutex<Core>>, force: bool) -> Reply needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let age = if force { FORCED_AGE } else { PROGRESS_AGE }
+    let (token, mode, url, etag) = loop {
+        let now = utc_now()
+        let (turn, reply, token, mode, url, etag) = desk.with_mutex { c =>
+            let mode = c.mode()
+            let token = c.token(mode)
+            if token.is_empty() { return (0u64, fault(400, "No TarkovTracker token set. Open Settings and paste your token."), "", "", "", "") }
+            if c.progress.busy { return (2u64, ok(""), "", "", "", "") }
+            let kept = c.progress.token == token && !c.progress.body.is_empty()
+            if kept && now - c.progress.time < age { return (0u64, c.shown_progress(mode, false), "", "", "", "") }
+            c.progress.busy = true
+            c.stats.tracker_time = now
+            (1u64, ok(""), token.clone(), mode.clone(), c.tracker_url.clone(), if kept { c.progress.etag.clone() } else { "" })
+        }
+        if turn == 0 { return reply }
+        if turn == 1 { break (token, mode, url, etag) }
+        std.tasks.sleep(std.time.millis(50)) catch { _ => return fault(503, "the program stops") }
+    }
+    let got: Result<http.ClientResponse, NoFile> = try call("$url/progress", token, etag, .None)
+    let now = utc_now()
+    desk.with_mutex { c =>
+        c.progress.busy = false
+        let kept = c.progress.token == token && !c.progress.body.is_empty()
+        match got {
+            .Err(e) => {
+                c.stats.tracker_ok = .Some(false)
+                c.stats.tracker_error = "not reachable: ${e.why}"
+                if kept { c.shown_progress(mode, true) } else { fault(502, "Could not reach TarkovTracker: ${e.why}") }
+            }
+            .Ok(r) => {
+                let good = r.status == 200 || r.status == 304
+                c.stats.tracker_ok = .Some(good)
+                c.stats.tracker_error = if good { "" } else { "answer ${r.status}" }
+                if r.status == 200 {
+                    c.progress = Kept { etag: r.headers.get("etag") ?? "", body: std.text.from_utf8_lossy(r.body), token: token.clone(), time: now }
+                    return c.shown_progress(mode, false)
+                }
+                if r.status == 304 && kept {
+                    c.progress.time = now
+                    return c.shown_progress(mode, false)
+                }
+                if kept && (r.status == 429 || r.status >= 500) { return c.shown_progress(mode, true) }
+                fault(if r.status == 304 { 502 } else { r.status }, "TarkovTracker answered ${r.status}: ${fault_of(r.body)}")
+            }
+        }
+    }
+}
+
+priv fn Core.shown_progress(c: Core, mode: str, stale: bool) -> Reply {
+    Reply { status: 200, body: overlay(c.progress.body, c.state.writes.lookup(mode) ?? Writes.new()), stale }
+}
+
+// ---------------------------------------------------------------- POST
+
+/// The texts of a list, each with 1 to `most` bytes. `.None`: not a list of such texts.
+fn id_list(c: std.json.Cursor, key: str, most: u64) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    if child_of(c, key) is .None { return .Some(move out) }
+    let good: Option<bool> = try {
+        let all = c.field(key)?
+        let fine = true
+        while all.next_elem()? is .Some(e) {
+            let text = e.as_str()?
+            if text.is_empty() || text.len() > most { fine = false }
+            out.push(move text)
+        }
+        fine
+    }
+    if good == .Some(true) { .Some(move out) } else { .None }
+}
+
+pub fn answer_post(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, body: Vec<u8>) -> Reply
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, Win }
+{
+    let c = std.json.Cursor.new(if body.len() == 0 { bytes("{}") } else { body.clone() })
+    let kind: Option<std.json.Kind> = try {
+        let _ = c.raw()?
+        c.kind()?
+    }
+    if !(kind is .Some(k) && k is .Object) { return fault(400, "bad json") }
+    let now = utc_now()
+    match path {
+        "/api/config" => {
+            save_settings(desk, c, now)
+            ok(config_json(desk, false))
+        }
+        "/api/progress/task" | "/api/progress/objective" | "/api/progress/level" => change_progress(desk, path, c, now)
+        "/api/quests" => {
+            let mode = text_of(c, "mode")
+            let why = "mode must be a game mode; add, remove, addCustom and removeCustom must be lists of text"
+            let .Some(add) = id_list(c, "add", 200) else { return fault(400, why) }
+            let .Some(remove) = id_list(c, "remove", 200) else { return fault(400, why) }
+            let .Some(own) = id_list(c, "addCustom", 200) else { return fault(400, why) }
+            let .Some(own_gone) = id_list(c, "removeCustom", 200) else { return fault(400, why) }
+            if !has(MODES, mode) { return fault(400, why) }
+            let edits: Vec<Edit> = [
+                .Tasks { mode: mode.clone(), add: move add, remove: move remove }
+                .Custom { mode: mode.clone(), add: move own, remove: move own_gone }
+            ]
+            if flag(c, "migrated") { edits.push(.Migrated { mode: mode.clone() }) }
+            ok(desk.with_mutex { d => d.change_tasks(now, mode, edits, "") })
+        }
+        "/api/story" => {
+            let mode = text_of(c, "mode")
+            let why = "mode must be a game mode; done, undone, failed and unfailed must be lists of step ids"
+            let .Some(done) = id_list(c, "done", 100) else { return fault(400, why) }
+            let .Some(undone) = id_list(c, "undone", 100) else { return fault(400, why) }
+            let .Some(failed) = id_list(c, "failed", 100) else { return fault(400, why) }
+            let .Some(unfailed) = id_list(c, "unfailed", 100) else { return fault(400, why) }
+            if !has(MODES, mode) { return fault(400, why) }
+            let edit: Edit = .Story { mode: mode.clone(), done: move done, undone: move undone, failed: move failed, unfailed: move unfailed }
+            ok(desk.with_mutex { d =>
+                d.change(now, [edit.clone()])
+                let event = "{\"type\":\"story\",\"mode\":${quoted(mode)},${d.story_marks(mode)}}"
+                d.publish(event.clone())
+                event
+            })
+        }
+        "/api/past-logs" => read_past(desk, flag(c, "apply"), now)
+        "/api/open-logs" => {
+            let dir = desk.with_mutex { d => d.logs_dir() }
+            if dir.is_empty() || !open_folder(dir) { return fault(404, "The game's Logs folder was not found.") }
+            ok("{\"opened\":${quoted(dir)}}")
+        }
+        "/api/update/restart" => {
+            let done = desk.with_mutex { d =>
+                if d.renew.state != "updated" { return false }
+                d.restart = true
+                d.stop = true
+                true
+            }
+            if done { Reply { status: 202, body: "{\"restarting\":true}" } } else { fault(409, "There is no installed update.") }
+        }
+        "/api/update/check" => {
+            check_update(desk)
+            Reply { status: 202, body: desk.with_mutex { d => d.update_json() } }
+        }
+        "/api/update/apply" => {
+            install_update(desk)
+            Reply { status: 202, body: desk.with_mutex { d => d.update_json() } }
+        }
+        "/api/test-position" => {
+            // to see the marker without the game
+            let spot = Spot { x: number_of(c, "x") ?? 0.0, y: number_of(c, "y") ?? 0.0, z: number_of(c, "z") ?? 0.0, turn: number_of(c, "rotation") ?? 0.0 }
+            let event = position_json(spot, "test", now)
+            desk.with_mutex { d =>
+                d.position = event.clone()
+                d.publish(event.clone())
+            }
+            ok(event)
+        }
+        "/api/test-task" => {
+            let status = match text_of(c, "status") {
+                "started" => TaskStatus.Started
+                "finished" => TaskStatus.Finished
+                "failed" => TaskStatus.Failed
+                _ => return fault(400, "status must be started, finished or failed; id must be text")
+            }
+            let id = text_of(c, "id")
+            if id.is_empty() { return fault(400, "status must be started, finished or failed; id must be text") }
+            let note = TaskNote { status, id: id.clone(), time: 0.0, mode: text_of(c, "mode") }
+            ok(desk.with_mutex { d =>
+                let mode = if note.mode.is_empty() { d.mode() } else { note.mode.clone() }
+                d.change_tasks(now, mode, [Edit.Note { note: note.clone(), utc: now, mode: mode.clone(), tick: true }], "{\"status\":\"${task_word(status)}\",\"id\":${quoted(id)}}")
+            })
+        }
+        "/api/test-game" => {
+            // to see a raid without the game; the next change in the logs replaces it
+            let sets: Vec<(str, str)> = []
+            for key in ["phase", "scenePath", "location", "online", "raidId", "since", "started", "side", "transits", "trip"] {
+                let v = raw_of(c, key, "")
+                if !v.is_empty() { sets.push((key.clone(), move v)) }
+            }
+            let empty = raid_json(Raid {})
+            let raid = with_fields(std.json.Cursor.new(std.bytes.of_str(empty)), sets)
+            let event = game_json(text_of(c, "mode"), raid, "test")
+            desk.with_mutex { d =>
+                d.game = event.clone()
+                d.publish(event.clone())
+            }
+            ok(event)
+        }
+        _ => fault(404, "not found")
+    }
+}
+
+priv fn change_progress(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, c: std.json.Cursor, now: f64) -> Reply needs { std.sys.Fs } {
+    let mode = desk.with_mutex { d => if d.config.write_tracker && !d.token(d.mode()).is_empty() { d.mode() } else { "" } }
+    if mode.is_empty() { return fault(409, "Sending progress to TarkovTracker is off. Set it on in Settings.") }
+    let id = text_of(c, "id").trim().clone()
+    let what: Update = if path == "/api/progress/level" {
+        let n: Option<i64> = try { c.field("level")?.as_i64()? }
+        let level = n ?? 0
+        if level < 1 || level > 79 { return fault(400, "level must be a whole number from 1 to 79") }
+        .Level { level: level.to_u64() }
+    } else if id.is_empty() || id.len() > 64 { return fault(400, "id must be text of 1 to 64 characters") }
+    else if path == "/api/progress/task" {
+        let state = text_of(c, "state")
+        if state != "completed" && state != "uncompleted" && state != "failed" { return fault(400, "state must be completed, uncompleted or failed") }
+        .Task { id: move id, state: move state }
+    } else {
+        let state = text_of(c, "state")
+        let patch = StepPatch {}
+        if state == "completed" || state == "uncompleted" { patch.state = move state }
+        if number_of(c, "count") is .Some(n) { if n >= 0.0 && n <= 100_000.0 { patch.count = .Some(n.to_u64()) } }
+        if patch.state.is_empty() && patch.count is .None { return fault(400, "give a state (completed, uncompleted) or a count") }
+        .Step { id: move id, patch: move patch }
+    }
+    ok(desk.with_mutex { d =>
+        d.queue(now, mode, what.clone())
+        d.writes_json()
+    })
+}
+
+priv fn save_settings(desk: std.sync.Shared<std.sync.Mutex<Core>>, c: std.json.Cursor, now: f64) needs { std.sys.Fs, std.sys.Random } {
+    let fresh = new_key()
+    desk.with_mutex { d =>
+        if child_of(c, "screenshotsDir") is .Some(_) { d.config.shots_dir = text_of(c, "screenshotsDir").trim().clone() }
+        if child_of(c, "logsDir") is .Some(_) { d.config.logs_dir = text_of(c, "logsDir").trim().clone() }
+        // an empty field keeps the saved tokens; a token is saved for the mode of its prefix
+        let token = text_of(c, "token").trim().clone()
+        if !token.is_empty() {
+            let mode = mode_of_token(token)
+            d.config.mode = mode.clone()
+            d.config.tokens.insert(move mode, move token)
+        }
+        let mode = text_of(c, "mode")
+        if d.config.tokens.contains(mode) { d.config.mode = move mode }
+        let _ = d.config.tokens.remove(text_of(c, "removeToken"))
+        if child_of(c, "deleteScreenshots") is .Some(_) { d.config.delete_shots = flag(c, "deleteScreenshots") }
+        if child_of(c, "autoTick") is .Some(_) { d.config.auto_tick = flag(c, "autoTick") }
+        if child_of(c, "writeTT") is .Some(_) { d.config.write_tracker = flag(c, "writeTT") }
+        if child_of(c, "autoUpdate") is .Some(_) { d.config.auto_update = flag(c, "autoUpdate") }
+        if child_of(c, "lan") is .Some(_) { d.config.lan = flag(c, "lan") }
+        if d.config.lan && d.config.lan_key.is_empty() || flag(c, "newLanKey") { d.config.lan_key = fresh.clone() }
+        d.progress.body = ""
+        d.progress.time = 0.0
+        d.save_config(now)
+        // the pages on other devices show the new settings too
+        d.publish("{\"type\":\"config\"}")
+    }
+}
+
+/// Ten letters and digits that are easy to tell apart: about 49 bits. "" when Windows gives no
+/// random numbers; then no device can enter.
+priv fn new_key() -> str needs { std.sys.Random } {
+    let marks = "abcdefghjkmnpqrstuvwxyz23456789"
+    let raw = std.sys.Random.bytes(10) catch { _ => return "" }
+    let out = ""
+    for b in raw {
+        let i = (b % 31).to_u64()
+        out.push(marks[i..i + 1])
+    }
+    move out
+}
+
+/// With `apply` false this only reports what the old logs say.
+priv fn read_past(desk: std.sync.Shared<std.sync.Mutex<Core>>, apply: bool, now: f64) -> Reply needs { std.sys.Fs, std.sys.Clock } {
+    let (dir, mode) = desk.with_mutex { d => (d.logs_dir(), d.mode()) }
+    let past = if dir.is_empty() { net_changes([]) } else { past_changes(dir, mode) }
+    let out = ""
+    for n in past.nets {
+        if !out.is_empty() { out.push(",") }
+        out.push("${quoted(n.mode)}:{\"started\":${std.json.encode(n.started)},\"ended\":${std.json.encode(n.ended)}}")
+        if apply { desk.with_mutex { d =>
+            let _ = d.change_tasks(now, n.mode, [
+                Edit.Tasks { mode: n.mode.clone(), add: n.started.clone(), remove: n.ended.clone() }
+                Edit.Heard { utc: past.last }
+            ], "")
+        } }
+    }
+    ok("{\"changes\":{$out},\"messages\":${past.messages},\"applied\":$apply}")
+}

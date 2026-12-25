@@ -1,210 +1,161 @@
-/// The window loop.
+/// The start of the program.
 namespace raidmap
 
-/// The task list, in the current folder and with the format of the Python app.
-priv const STATE_PATH: str = "state.json"
-priv const CONFIG_PATH: str = "config.json"
+priv const HELP: str = "Raid Task Map
+
+  --port N         the port of the page (3000). Other devices use the next one.
+  --dir FOLDER     the folder of config.json, state.json and cache (the folder of the program)
+  --no-browser     do not open the page
+  --no-update      do not look for a new version at the start
+  --lan-local      the server for other devices answers only this PC, for tests
+  --page FILE      show this index.html, for work on the page
+  --tracker URL    a stand-in for TarkovTracker, at http://127.0.0.1:
+  --updates URL    a stand-in for the releases on GitHub, at http://127.0.0.1:"
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        // only a stand-in for TarkovTracker on this computer can use plain HTTP
-        let local = (option_after("--tracker") ?? "").starts_with("http://127.0.0.1:") || (option_after("--updates") ?? "").starts_with("http://127.0.0.1:")
+        // only a stand-in on this computer can use plain HTTP
+        let local = is_local(option_after("--tracker") ?? "") || is_local(option_after("--updates") ?? "")
         let web = http.ClientFetchConfig { allow_http: local, allow_private_ips: local, ..http.ClientFetchConfig.default() }
-        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Redirects(http.RedirectConfig {}), http.Client.Decompress(64 * 1024 * 1024), ui.WindowHost, Win } {
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Redirects(http.RedirectConfig {}), http.Client.Decompress(64 * 1024 * 1024), Win } {
             start() catch { e => {
                 std.sys.Stdio.eprintln(e.why)
-                // a start with a double click has no console
-                if std.sys.Env.arg(0) is .None { show_fault(e.why) }
+                // after a double click the console closes at once
+                if !has_option("--no-browser") { show_fault(e.why) }
                 1u8
             } }
         }
     }
 }
 
+priv fn is_local(url: str) -> bool { url.starts_with("http://127.0.0.1:") }
+
 priv fn start() -> u8
-    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, Win }
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, Win }
     fails { NoFile }
 {
-    // the settings are beside the program, from wherever it starts
+    if has_option("--help") {
+        say(HELP)
+        return 0
+    }
+    check_options()?
     let exe = program_path()
-    let print = std.sys.Env.arg(0) is .Some(first) && first != "--tracker" && first != "--updates" && first != "--dir" && first != "--no-update"
-    if !print && !go_to(option_after("--dir") ?? folder_of(exe)) { fail NoFile { why: "cannot open the folder of the settings" } }
-    let atlas = read_atlas(std.bytes.of_str(DATA_MAPS)) catch { _ => fail NoFile { why: "the maps are not valid" } }
-    let home = std.sys.Env.var("LOCALAPPDATA") ?? "."
-    let dir = "$home/raid-task-map/files"
-    std.sys.Fs.make_dir_all(dir) catch { _ => fail NoFile { why: "cannot make $dir" } }
-
-    if std.sys.Env.arg(0) == .Some("--raids") {
-        let n: u64 = 1
-        if std.sys.Env.arg(1) is .None {
-            let last = newest_session(find_logs())
-            std.sys.Stdio.eprintln("$last, documents in ${documents_dir()}")
-            print_raids(last)
+    let port: u16 = 3000
+    if option_after("--port") is .Some(text) {
+        let n = std.num.parse_u64(text) catch { _ => 0 }
+        if n < 1 || n > 65_534 { fail NoFile { why: "--port must be a number from 1 to 65534" } }
+        port = n.to_u16()
+    }
+    let page = option_after("--page") ?? ""
+    if !page.is_empty() { page = std.sys.Fs.resolve(page) catch { _ => fail NoFile { why: "cannot find $page" } } }
+    // the settings are beside the program, from wherever it starts
+    if !go_to(option_after("--dir") ?? folder_of(exe)) { fail NoFile { why: "cannot open the folder of the settings" } }
+    let url = "http://localhost:$port/"
+    let listener = http.listen_on(http.LOOPBACK, port) catch { e => {
+        if is_running(port) {
+            say("Raid Task Map runs already at $url")
+            if !has_option("--no-browser") { let _ = open_page(url) }
+            return 0
         }
-        while std.sys.Env.arg(n) is .Some(folder) {
-            print_raids(folder)
-            n += 1
-        }
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--past") {
-        print_past(std.sys.Env.arg(1) ?? find_logs())
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--tasks") {
-        print_tasks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--crafts") {
-        print_crafts(std.sys.Env.arg(1) ?? "pve", dir)?
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--story") {
-        print_story(std.sys.Env.arg(1) ?? "pve", dir)?
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--update") {
-        print_update(option_after("--updates") ?? RELEASES_URL, exe)?
-        return 0
-    }
-    if std.sys.Env.arg(0) == .Some("--marks") {
-        print_marks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
-        return 0
-    }
-    if std.sys.Env.arg(0) is .Some(word) {
-        if word != "--shot" && word != "--tracker" && word != "--updates" && word != "--dir" && word != "--no-update" { fail NoFile { why: "unknown option $word" } }
-    }
-    // The settings are those of the Python app.
-    let config = Config.new()
-    let broken = false
-    let settings: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
-    if settings is .Some(text) { config = read_config(text) catch { _ => {
-        broken = true
-        Config.new()
-    } } }
-    let plan = plan_of(config)
-    let logs_dir = plan.logs_dir.clone()
-    let prefs_path = "$home/raid-task-map/view.json"
-
-    let shot = std.sys.Env.arg(0) == .Some("--shot")
-    let mode: ui.SurfaceMode = if shot { .Headless { scale: .Retina2x } } else { .Standard { min_w_pt: 260.0, min_h_pt: 200.0 } }
-    let sh = ui.Window.open(1280.0, 800.0, "Raid Task Map", .Dark, mode)
-    if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
-    let app = App.new(move atlas, 1280.0 - SIDE.to_f64(), 800.0)
-    let first: u64 = 0
-    let prefs = Prefs.new()
-    if !shot && read_json<Prefs>(prefs_path) is .Some(kept) { prefs = kept.clone() }
-    let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { prefs.map.clone() }
-    app.restore(move prefs)
-    app.setup.config = move config
-    app.setup.broken = broken
-    if broken { app.desk.notice = "config.json is not valid, so the settings are the usual ones and are not saved." }
-    app.use_config()
-    app.fill_setup()
-    app.tracker.url = option_after("--tracker") ?? TRACKER_URL
-    app.now = std.f64.floor(local_now())
-    app.desk.logs_dir = move logs_dir
-    app.desk.state = read_state(STATE_PATH) catch { e => {
-        app.desk.notice = e.why.clone()
-        State.new()
+        fail NoFile { why: "Could not start on port $port: ${std.text.show(e)}\nUse --port to select another port, for example: --port 3010" }
     } }
-    app.tale.routes = read_routes(std.bytes.of_str(DATA_ROUTES))
-    app.renew.url = option_after("--updates") ?? RELEASES_URL
-    app.renew.exe = exe.clone()
-    if !shot {
-        // the program before the last update
-        std.sys.Fs.remove("$exe.old") catch { _ => () }
-        if app.setup.config.auto_update && !has_option("--no-update") { app.ask_releases() }
-    } else if has_option("--updates") {
-        app.renew.notes_open = true
-        app.ask_releases()
-    }
-    app.use_mode(app.setup.config.active_mode())
-    app.outbox.push(Job { url: MAPS_URL, want: .Places })
-    app.waiting += 1
-    for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
-    app.open_map(first)
-    if shot && want == "settings" {
-        app.tab = .Settings
-        app.shot_down = std.num.parse_f64(std.sys.Env.arg(3) ?? "0") catch { _ => 0.0 }
-    } else if shot && want == "story" {
-        // the Story tab: a chapter, a text to search, and an ending route
-        app.tale.chapter = std.sys.Env.arg(3) ?? ""
-        app.tale.find.set(std.sys.Env.arg(4) ?? "")
-        app.tale.route = std.sys.Env.arg(5) ?? ""
-        app.tab = .Story
-        app.ask_story(false)
-    } else if shot && want == "crafts" {
-        // the Crafts tab: an order and a text to search
-        app.bench.find.set(std.sys.Env.arg(4) ?? "")
-        for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDER_NAMES[i] == (std.sys.Env.arg(3) ?? "") { app.bench.order = CRAFT_ORDERS[i] } }
-        app.tab = .Crafts
-        app.ask_crafts(false)
-    } else if shot && want == "tasks" {
-        // the Tasks tab: a trader ("mine", "all" or a name), an order, and a text to search
-        let who = std.sys.Env.arg(3) ?? "mine"
-        app.shot_who = move who
-        for o in ORDERS { if order_name(o) == (std.sys.Env.arg(4) ?? "") { app.desk.filter.order = o } }
-        app.desk.find.set(std.sys.Env.arg(5) ?? "")
-        if std.sys.Env.arg(6) == .Some("menu") { app.desk.menu = .Map }
-    } else if shot {
-        app.tab = .Map
-        if std.sys.Env.arg(3) is .Some(name) {
-            for i in 0..app.atlas[first].floors.len() {
-                if app.atlas[first].floors[i].name == name { app.open_floor(.Some(i)) }
-            }
-        }
-        if std.sys.Env.arg(4) == .Some("photo") { app.photo = true }
-        // Zoom levels to go in, at the middle of the map.
-        if std.sys.Env.arg(5) is .Some(steps) {
-            let by = std.num.parse_f64(steps) catch { _ => 0.0 }
-            app.cam.zoom_by(by, mapview.Pt { x: app.cam.w * 0.5, y: app.cam.h * 0.5 })
-        }
-        // Names of screenshots, to see the trail and the arrow, with the timer of a sample raid.
-        let n: u64 = 6
-        while std.sys.Env.arg(n) is .Some(name) {
-            if name.starts_with("--") { break }
-            if name.starts_with("+") {
-                app.shot_option(name)
-                n += 1
-                continue
-            }
-            if read_shot(name) is .Some(at) { app.take(.Shot { at }) }
-            app.now = local_now()
-            app.raid = Raid { phase: .Playing, side: .Some(.Pmc), started: app.now - 754.0 }
-            n += 1
-        }
-    }
-
-    let jobs = std.sync.Channel.unbounded<Job>()
-    let done = std.sync.Channel.unbounded<Loaded>()
-    let plans = std.sync.Channel.unbounded<WatchPlan>()
+    let desk = std.sync.Shared.new_mutex(load_core(exe, port, page))
+    // the program before the last update
+    std.sys.Fs.remove("$exe.old") catch { _ => () }
+    say("Raid Task Map $VERSION runs at $url\nClose this window to stop it.")
+    if !has_option("--no-browser") { let _ = open_page(url) }
+    let look = desk.with_mutex { c => c.config.auto_update } && !has_option("--no-update")
+    let why = ""
     scope {
-        let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 0..LOADERS { workers.push(fork { work(jobs, done, dir) }) }
-        if shot { still(mut sh, mut app, jobs, done, std.sys.Env.arg(1) ?? "shot.png") }
-        else {
-            workers.push(fork { watch(plan, plans, done) })
-            live(mut sh, mut app, jobs, done, plans, prefs_path)
-        }
-        std.sync.Channel.close(jobs)
-        std.tasks.scope_token().cancel()
-        for one in move workers { let _ = std.tasks.Task.join(move one) }
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        jobs.push(fork { watch(desk) })
+        jobs.push(fork { send_changes(desk) })
+        jobs.push(fork { serve_others(desk) })
+        if look { jobs.push(fork { check_update(desk) }) }
+        why = try {
+            serve(desk, false, listener)?
+            ""
+        } catch { e => e.why.clone() }
+        desk.with_mutex { c => c.stop = true }
+        for one in move jobs { let _ = std.tasks.Task.join(move one) }
     }
-    std.sync.Channel.release(move jobs)
-    std.sync.Channel.release(move done)
-    std.sync.Channel.release(move plans)
-    sh.close()
+    std.sys.Net.close_quiet(move listener)
+    let again = desk.with_mutex { c => c.restart }
+    std.sync.Shared.release_mutex(move desk)
+    if !why.is_empty() { fail NoFile { why: "The server stopped: $why" } }
+    // the page that asked for the restart loads again by itself
+    if again && !start_program(exe, "--no-browser${same_options()}") { fail NoFile { why: "Could not start the new version. Start it by hand." } }
     0
 }
 
-/// The folders to watch. An empty setting is the usual folder.
-priv fn plan_of(c: Config) -> WatchPlan needs { Win, std.sys.Fs, std.sys.Env } {
-    let shots = c.shots_dir.trim().clone()
-    if shots.is_empty() { shots = "${documents_dir()}\\Escape From Tarkov\\Screenshots" }
-    let logs = c.logs_dir.trim().clone()
-    if logs.is_empty() { logs = find_logs() }
-    WatchPlan { shots_dir: move shots, delete_shots: c.delete_shots, logs_dir: move logs, state_path: STATE_PATH }
+priv fn load_core(exe: str, port: u16, page: str) -> Core needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win } {
+    let now = utc_now()
+    let config = Config.new()
+    let broken = false
+    let text: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
+    if text is .Some(t) { config = read_config(t) catch { _ => {
+        broken = true
+        Config.new()
+    } } }
+    let why = ""
+    let state = read_state("state.json") catch { e => {
+        why = e.why.clone()
+        State.new()
+    } }
+    let c = Core.new(move config, move state)
+    c.config_broken = broken
+    c.port = port
+    c.lan_local = has_option("--lan-local")
+    c.page_file = page.clone()
+    c.documents = documents_dir()
+    c.logs_found = find_logs()
+    c.tracker_url = option_after("--tracker") ?? TRACKER_URL
+    c.renew.url = option_after("--updates") ?? RELEASES_URL
+    c.renew.exe = exe.clone()
+    c.renew.started = now
+    if broken { c.note(now, "settings", "config.json is not valid, so the settings are the usual ones and are not saved", true, "") }
+    if !why.is_empty() { c.note(now, "tasks", why, true, "") }
+    move c
+}
+
+/// True when this program answers on the port already.
+priv fn is_running(port: u16) -> bool needs { std.sys.Net } {
+    let got: Option<str> = try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .Some(std.os.Timespec { sec: 2, nsec: 0 }))?
+        let into = std.bytes.Bytes.with_capacity(4096)
+        let r = try {
+            std.sys.Net.send(fd, bytes("GET /api/app HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"))?
+            let more: u64 = 1
+            while more > 0 { more = std.sys.Net.recv_upto(fd, mut into, 4096)? }
+        }
+        std.sys.Net.close_quiet(move fd)
+        let _ = r
+        std.text.from_utf8_lossy(into.view_of())
+    }
+    (got ?? "").contains("\"app\":\"raid-task-map\"")
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv const WITH_VALUE: [str; 5] = ["--port", "--dir", "--page", "--tracker", "--updates"]
+
+priv fn check_options() needs { std.sys.Env } fails { NoFile } {
+    let n: u64 = 0
+    while std.sys.Env.arg(n) is .Some(word) {
+        n += 1
+        if has(WITH_VALUE, word) {
+            if std.sys.Env.arg(n) is .None { fail NoFile { why: "$word needs a value" } }
+            n += 1
+        } else if word != "--no-browser" && word != "--no-update" && word != "--lan-local" { fail NoFile { why: "unknown option $word\n\n$HELP" } }
+    }
+}
+
+/// The options with a value, for the start after an update.
+priv fn same_options() -> str needs { std.sys.Env } {
+    let out = ""
+    for name in WITH_VALUE { if option_after(name) is .Some(v) { out.push(" $name \"$v\"") } }
+    if has_option("--no-update") { out.push(" --no-update") }
+    move out
 }
 
 priv fn has_option(name: str) -> bool needs { std.sys.Env } {
@@ -230,182 +181,4 @@ priv fn option_after(name: str) -> Option<str> needs { std.sys.Env } {
         n += 1
     }
     .None
-}
-
-/// "+locks", "+docs", "+down", "+off", "+mini", "+exits" (the menu) and "+hover TEXT" (a mark with this text).
-priv fn App.shot_option(mut a: App, name: str) {
-    if name == "+locks" { a.layers.locks = true }
-    else if name == "+docs" { a.layers.docs = true }
-    else if name == "+down" { a.card_place = .Down }
-    else if name == "+off" { a.card_place = .Off }
-    else if name == "+mini" { a.mini = true }
-    else if name == "+exits" { a.desk.menu = .Exits }
-    else if name.starts_with("+hover ") { a.shot_who = name[7..name.len()].clone() }
-}
-
-/// Moves results in and downloads out, and redraws the picture when it is old.
-priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density: f64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>) -> bool
-    needs { ui.WindowHost }
-{
-    let got: Vec<Loaded> = []
-    done.drain(mut got)
-    let changed = got.len() > 0
-    for one in move got { app.take(move one) }
-    if app.follow_tracker() { changed = true }
-    let icons: Vec<(str, image.Image)> = []
-    std.mem.swap(mut icons, mut app.new_icons)
-    for one in icons { app.icons.insert(one.0.clone(), sh.upload_image(one.1.pixels, one.1.w.to_u64(), one.1.h.to_u64())) }
-    app.settle()
-    if app.dirty {
-        app.paint(mut pic, density)
-        app.screen.upload(mut sh, pic)
-        changed = true
-    }
-    let out: Vec<Job> = []
-    std.mem.swap(mut out, mut app.outbox)
-    for job in move out { let _ = jobs.send(move job) }
-    changed
-}
-
-priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, plans: std.sync.Channel<WatchPlan>, prefs_path: str) needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs, std.sys.Env } {
-    let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
-    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-    let text = ui.OutlineText {}
-    let pic = mapview.Picture.new()
-    let density = 1.0
-    loop {
-        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
-        if !sh.poll_inputs_with(8u64, mut into, mut w, mut app, text, draw, on) { return }
-        if sh.window_display() is .Some(d) {
-            let s = d.scale.to_f64()
-            if s > 0.0 && s != density {
-                density = s
-                app.dirty = true
-            }
-        }
-        let size = w.vp()
-        let mw = std.f64.max(size.w.to_f64() - app.side_width(), 64.0)
-        let mh = std.f64.max(size.h.to_f64(), 64.0)
-        if mw != app.cam.w || mh != app.cam.h {
-            app.cam.resize(mw, mh)
-            if app.mini { app.full_view() }
-            app.dirty = true
-        }
-        if turn(mut sh, mut app, mut pic, density, jobs, done) { w.invalidate() }
-        // the raid timer moves once a second
-        let now = std.f64.floor(local_now())
-        if app.tick(now) { w.invalidate() }
-        if app.unsaved && !app.hand.held {
-            app.unsaved = false
-            write_json(prefs_path, app.prefs()) catch { _ => app.problem = "cannot write $prefs_path" }
-        }
-        if app.desk.edits.len() > 0 {
-            let edits: Vec<Edit> = []
-            std.mem.swap(mut edits, mut app.desk.edits)
-            app.desk.state = save_edits(STATE_PATH, edits) catch { e => {
-                app.desk.notice = e.why.clone()
-                app.desk.state.clone()
-            } }
-            app.desk.refresh()
-            app.stale = true
-            w.invalidate()
-        }
-        if app.setup.unsaved {
-            app.setup.unsaved = false
-            if !app.setup.broken { write_json(CONFIG_PATH, app.setup.config) catch { _ => app.setup.line = "Cannot write $CONFIG_PATH." } }
-        }
-        if app.setup.moved {
-            app.setup.moved = false
-            let plan = plan_of(app.setup.config)
-            app.desk.logs_dir = plan.logs_dir.clone()
-            let _ = plans.send(move plan)
-        }
-        if !app.setup.copy.is_empty() {
-            app.setup.line = if copy_text(app.setup.copy) { "The activity lines are on the clipboard." } else { "Cannot use the clipboard." }
-            app.setup.copy = ""
-            w.invalidate()
-        }
-        if app.setup.open_logs {
-            app.setup.open_logs = false
-            if !open_folder(app.desk.logs_dir) { app.setup.line = "The Logs folder of the game was not found." }
-            w.invalidate()
-        }
-        if !app.desk.page.is_empty() {
-            if !open_page(app.desk.page) { app.desk.notice = "Cannot open the web page." }
-            app.desk.page = ""
-        }
-        // the changes of the task list go to the file first
-        if app.renew.restart && app.desk.edits.len() == 0 {
-            app.renew.restart = false
-            if start_program(app.renew.exe) { return }
-            app.renew.closed = false
-            app.setup.line = "The app did not start again. Start it yourself."
-        }
-        let kind = w.step_host_with(app, mut sh, draw)
-        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
-    }
-}
-
-priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, path: str)
-    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
-{
-    let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
-    let pic = mapview.Picture.new()
-    let tries: u64 = 0
-    loop {
-        let _ = turn(mut sh, mut app, mut pic, 2.0, jobs, done)
-        if app.waiting == 0 && !app.dirty || tries > 1200 { break }
-        tries += 1
-        std.tasks.sleep(std.time.millis(50)) catch { _ => return }
-    }
-    if app.tab is .Tasks {
-        for t in app.desk.book.traders { if t.name == app.shot_who { app.shot_who = t.id.clone() } }
-        app.desk.filter.who = app.shot_who.clone()
-        app.desk.refresh()
-        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
-        let t0 = std.sys.Clock.now()
-        for _ in 0..10u64 {
-            w.invalidate()
-            let _ = w.step_host_with(app, mut sh, draw)
-        }
-        std.sys.Stdio.eprintln("rows ${app.desk.rows.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.problem} ${app.desk.notice}")
-    }
-    if app.tab is .Crafts {
-        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
-        let t0 = std.sys.Clock.now()
-        for _ in 0..10u64 {
-            w.invalidate()
-            let _ = w.step_host_with(app, mut sh, draw)
-        }
-        std.sys.Stdio.eprintln("crafts ${app.bench.rows.len()}, pictures ${app.icons.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.bench.problem}")
-    }
-    if app.tab is .Settings {
-        app.hear_stats(WatchStats { session: "log_2026.12.25_9-00-00", lines: 4812, files: 3, seen: app.now - 30.0, shots_found: true, logs_dir: "C:\\Game\\Logs" })
-        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
-        let _ = w.step_host_with(app, mut sh, draw)
-        if app.shot_down > 0.0 { w.input_with(mut app, .Wheel { x: 700.0, y: 300.0, dy: app.shot_down.to_f32() }, draw, on) }
-    }
-    if app.tab is .Story { std.sys.Stdio.eprintln("chapters ${app.tale.views.len()} ${app.tale.problem}") }
-    if app.tab is .Map && !app.shot_who.is_empty() {
-        for i in 0..app.marks.len() { for line in app.marks[i].tip { if line.contains(app.shot_who) { app.hover = .Some(i) } } }
-        if app.hover is .Some(i) {
-            app.floor = app.marks[i].floor
-            app.cam.look_at(app.marks[i].flat, app.cam.zoom)
-        }
-    }
-    if app.mini { app.cam.resize(1280.0, 800.0) }
-    // The cost of one step of a drag: draw the map again and send it to the window.
-    let t0 = std.sys.Clock.now()
-    for i in 0..20u64 {
-        app.cam.drag(if i % 2 == 0 { 7.0 } else { -7.0 }, 0.0)
-        app.paint(mut pic, 2.0)
-    }
-    let t1 = std.sys.Clock.now()
-    for _ in 0..20u64 { app.screen.upload(mut sh, pic) }
-    let t2 = std.sys.Clock.now()
-    std.sys.Stdio.eprintln("draw ${(t1 - t0) / 20_000} us, upload ${(t2 - t1) / 20_000} us, ${pic.width()}x${pic.height()}, marks ${app.marks.len()}, waiting ${app.waiting} ${app.problem}")
-    w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
-    let kind = w.step_host_with(app, mut sh, draw)
-    let _ = sh.present_offscreen(mut w, kind, false)
-    if !sh.screenshot(path) { std.sys.Stdio.eprintln("no screenshot") }
 }

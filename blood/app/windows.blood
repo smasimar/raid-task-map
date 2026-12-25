@@ -1,18 +1,11 @@
 /// Facts from Windows: the Documents folder, and where the game is installed.
 namespace raidmap
 
-pub extern service Win {
+pub shareable extern service Win {
     fn folder(owner: u64, id: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW";
     fn reg_text(hive: u64, @ptr key: [u16], @ptr value: [u16], flags: u32, kind: u64, @ptr mut data: [u16], mut size: u32) -> i32 = "RegGetValueW";
     fn shell_open(owner: u64, @ptr verb: [u16], @ptr file: [u16], args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
-    fn clip_open(owner: u64) -> i32 = "OpenClipboard";
-    fn clip_empty() -> i32 = "EmptyClipboard";
-    fn clip_set(format: u32, memory: u64) -> u64 = "SetClipboardData";
-    fn clip_close() -> i32 = "CloseClipboard";
-    fn memory_new(flags: u32, size: u64) -> u64 = "GlobalAlloc";
-    fn memory_lock(memory: u64) -> u64 = "GlobalLock";
-    fn memory_unlock(memory: u64) -> i32 = "GlobalUnlock";
-    fn memory_put(to: u64, @ptr from: [u16], size: u64) -> () = "RtlMoveMemory";
+    fn shell_run(owner: u64, @ptr verb: [u16], @ptr file: [u16], @ptr args: [u16], dir: u64, show: i32) -> u64 = "ShellExecuteW";
     fn module_path(module: u64, @ptr mut path: [u16], size: u32) -> u32 = "GetModuleFileNameW";
     fn go_to(@ptr folder: [u16]) -> i32 = "SetCurrentDirectoryW";
     fn message(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
@@ -53,17 +46,8 @@ pub fn from_wide(w: [u16]) -> str {
     out
 }
 
-/// True for a plain web address. The addresses come from downloaded data, and Windows would start a
-/// program for a file name.
-pub fn is_web_page(url: str) -> bool {
-    if !url.starts_with("https://") { return false }
-    for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) > '~' || url.byte(i) == '"' { return false } }
-    true
-}
-
-/// Opens a page in the browser of the PC.
+/// Opens the page of this program in the browser of the PC.
 pub fn open_page(url: str) -> bool needs { Win } {
-    if !is_web_page(url) { return false }
     Win.shell_open(0, wide("open"), wide(url), 0, 0, 1) > 32
 }
 
@@ -77,36 +61,14 @@ pub fn program_path() -> str needs { Win } {
 /// Makes `folder` the current one.
 pub fn go_to(folder: str) -> bool needs { Win } { Win.go_to(std.sys.utf8_to_utf16_nul(folder)) != 0 }
 
-/// A fault before the window is open.
+/// A fault that stops the program, for a start with a double click: the console closes at once.
 pub fn show_fault(text: str) needs { Win } {
     let _ = Win.message(0, std.sys.utf8_to_utf16_nul(text), wide("Raid Task Map"), 0x10)
 }
 
 /// Starts a program that is in its folder already.
-pub fn start_program(exe: str) -> bool needs { Win } {
-    exe.ends_with(".exe") && Win.shell_open(0, wide("open"), std.sys.utf8_to_utf16_nul(exe), 0, 0, 1) > 32
-}
-
-/// Puts text on the clipboard.
-pub fn copy_text(text: str) -> bool needs { Win } {
-    let w = std.sys.utf8_to_utf16_nul(text)
-    if Win.clip_open(0) == 0 { return false }
-    let _ = Win.clip_empty()
-    // memory that can move; the clipboard owns it after this
-    let size = w.len() * 2
-    let memory = Win.memory_new(2, size)
-    let done = false
-    if memory != 0 {
-        let at = Win.memory_lock(memory)
-        if at != 0 {
-            Win.memory_put(at, w, size)
-            let _ = Win.memory_unlock(memory)
-            // 13: text in UTF-16
-            done = Win.clip_set(13, memory) != 0
-        }
-    }
-    let _ = Win.clip_close()
-    done
+pub fn start_program(exe: str, args: str) -> bool needs { Win } {
+    exe.ends_with(".exe") && Win.shell_run(0, wide("open"), std.sys.utf8_to_utf16_nul(exe), std.sys.utf8_to_utf16_nul(args), 0, 1) > 32
 }
 
 /// Opens a folder in Windows Explorer. For any other path nothing starts.

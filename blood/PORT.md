@@ -9,9 +9,9 @@ The Python app stays the released app until every part below is done. Order of w
 | 3 | Config and state files, one per game mode | `raid_task_map.py` | Done; the window only reads `config.json` |
 | 4 | Screenshot position, arrow and trail | `raid_task_map.py`, `index.html` | Done |
 | 5 | Game logs: tasks, raid, transits, raid timer | `game_logs.py` | Done |
-| 6 | Tasks tab | `index.html` | Done, but for the parts that need TarkovTracker (part 8): completed and available tasks, and the buttons that change progress |
+| 6 | Tasks tab | `index.html` | Done |
 | 7 | Task markers and zones, task items, locks, battle pass documents, chance of an extract, mission cards, mini view | `index.html` | Done |
-| 8 | TarkovTracker: read, write queue | `raid_task_map.py` | |
+| 8 | TarkovTracker: read, write queue | `raid_task_map.py`, `index.html` | Done |
 | 9 | Crafts tab | `crafts.py`, `index.html` | |
 | 10 | Story tab, wiki guides | `story.py`, `index.html` | |
 | 11 | Settings tab and status | `index.html` | |
@@ -62,6 +62,9 @@ Names of screenshots after that show the arrow and the trail; `+locks`, `+docs`,
 messages of game log folders, or of the newest session. `--past` prints what all old logs say in the
 end about each task. `--tasks` prints the task list for saved files of tarkov.dev, with every order, to
 compare it with the page. `--marks` does the same for the marks and mission cards of each map.
+
+`--tracker http://127.0.0.1:PORT` uses a stand-in for TarkovTracker on this computer. Use it for tests,
+with a test token.
 
 Game data from tarkov.dev is loaded again after 6 hours. Map pictures are kept.
 Blood keeps its build store in `.blood/` here. Set `BLOOD_DB` to a folder outside Dropbox.

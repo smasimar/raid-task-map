@@ -21,6 +21,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                         choice(mut v, "tasks", "Tasks", a.tab is .Tasks, .Tab(.Tasks))
                         choice(mut v, "map", "Map", a.tab is .Map, .Tab(.Map))
                     }
+                    let waits = a.writes_line()
+                    if !waits.is_empty() {
+                        let gold = v.style(ui.Style { color: .Some(if a.tracker.error.is_empty() { ui.Color.from_rgb(0xe8c36a, 1.0) } else { ui.Color.srgb(255, 120, 90, 1.0) }), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 2.0) })
+                        v.text("waits", waits, gold)
+                    }
                     if a.tab is .Tasks { trader_list(a, mut v) } else { map_side(a, mut v) }
                 }
             }

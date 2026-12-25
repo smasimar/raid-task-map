@@ -13,6 +13,10 @@ pub enum Want {
     Tasks { mode: str, atlas: Vec<Vec<str>> }
     /// The task messages of all old game logs. `quiet`: only to find tasks that the data does not have.
     Past { logs: str, mode: str, quiet: bool }
+    /// TarkovTracker: your progress, what a token can do, and changes to send.
+    Progress { mode: str, token: str, etag: str }
+    Rights { token: str }
+    Send { mode: str, token: str, calls: Vec<Call> }
 }
 
 pub struct Job { url: str, want: Want }
@@ -32,6 +36,10 @@ pub enum Loaded {
     Note { note: TaskNote, utc: f64 }
     /// Another program changed `state.json`.
     Lists { state: State }
+    Progress { mode: str, answer: Answer, etag: str, progress: Option<Progress> }
+    /// `write` is `.None` when there was no answer.
+    Rights { token: str, write: Option<bool> }
+    Sent { mode: str, calls: Vec<Call>, answers: Vec<Answer> }
     Failed { url: str, why: str }
 }
 
@@ -127,6 +135,9 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.
             .Tasks { book: move book }
         }
         .Past { logs, mode, quiet } => .Past { past: past_changes(logs, mode), quiet }
+        .Progress { mode, token, etag } => get_progress(job.url, mode, token, etag)
+        .Rights { token } => get_rights(job.url, token)
+        .Send { mode, token, calls } => send_calls(job.url, mode, token, calls)
     }
 }
 

@@ -60,12 +60,61 @@ pub fn tasks_page(a: App, mut v: ui.View<Msg>) {
     let d = a.desk
     let t = ui.Theme.dark()
     v.col("tasks", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        profile(a, mut v)
         filters(d, mut v)
         adding(d, mut v)
         let muted = v.style(ui.Style { color: .Some(t.muted) })
         if !d.notice.is_empty() { v.text("notice", d.notice, muted) }
         if d.offer is .Some(o) { offer(o, mut v) }
         v.scroll("rows${d.list_no}", ui.Box { h: .Fill, gap: 2.0 }) { mut v => task_rows(a, mut v) }
+    }
+}
+
+/// A small button in a line of text. `spoken` says more to a screen reader.
+fn tiny(mut v: ui.View<Msg>, key: str, label: str, spoken: str, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let st = v.style(ui.Style {
+        color: .Some(t.muted), hover_color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_REGULAR), radius: 4.0
+        bg: .Some(ui.Color.from_rgb(0x262c33, 0.7)), hover_bg: .Some(ui.Color.from_rgb(0x39424c, 1.0)), pad: ui.Insets.xy(6.0, 1.0)
+    })
+    v.button_box(key, label, .Hug, .Hug, st, move msg)
+    v.describe(0u8, spoken)
+}
+
+/// The box for a number, with Enter to save it.
+priv fn number_box(d: Desk, label: str, mut v: ui.View<Msg>) {
+    v.col("num", ui.Box { w: .Fixed { pt: 70.0 } }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .SaveNumber)
+        v.key(.Escape, ui.Mods {}, .StopAsking)
+        ui.kit.field(mut v, "number", label, d.number, .Dark, { move c => Msg.NumberText(c) })
+    }
+    tiny(mut v, "save", "Save", label, .SaveNumber)
+    tiny(mut v, "cancel", "Cancel", "", .StopAsking)
+}
+
+/// Who you are on TarkovTracker, and the state of the connection.
+priv fn profile(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let bad = v.style(ui.Style { color: .Some(ui.Color.srgb(255, 120, 90, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let bold = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    v.row("profile", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if a.tracker.token(a.desk.mode).is_empty() {
+            v.text("no", "Open Settings and paste your TarkovTracker.org token to see your progress.", muted)
+            return
+        }
+        if a.desk.mine.progress is .Some(p) {
+            if !p.name.is_empty() { v.text("name", p.name, bold) }
+            v.text("mode", mode_name(a.desk.mode), muted)
+            if a.desk.asking is .Level { number_box(a.desk, "Your level, 1 to 79", mut v) }
+            else if a.can_write() { tiny(mut v, "level", "Level ${p.level}", "Change your level", .AskLevel) }
+            else { v.text("level", "Level ${p.level}", muted) }
+            v.text("side", p.faction, muted)
+        }
+        v.space()
+        let line = if a.tracker.line.is_empty() { "Loading progress from TarkovTracker…" } else { a.tracker.line.clone() }
+        v.text("line", line, if a.tracker.bad { bad } else { muted })
+        tiny(mut v, "read", "Refresh", "Read the progress again", .ReadProgress)
     }
 }
 
@@ -197,19 +246,49 @@ priv fn task_row(d: Desk, r: Row, with_trader: bool, mut v: ui.View<Msg>) {
                 v.button_box("name", task.name, .Hug, .Hug, name, .Unfold(r.task))
                 let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
                 v.text_box("meta", details(d.book, d.mine, r.task, with_trader), .Fill, .Hug, small)
+                if stand is .Done { tiny(mut v, "undo", "Not completed", "Mark the task as not completed on TarkovTracker", .MarkTask { task: r.task, state: "uncompleted" }) }
+                else if stand is .Active { tiny(mut v, "done", "Task done", "Mark the task as completed on TarkovTracker", .AskFinish(r.task)) }
                 if !task.wiki.is_empty() { small_button(mut v, "wiki", "Wiki", .Ghost, .Wiki(r.task)) }
             }
+            if d.asking is .Finish(i) { if i == r.task {
+                v.row("ask", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let q = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+                    v.text("q", "Mark this task as completed on TarkovTracker?", q)
+                    small_button(mut v, "yes", "Completed", .Primary, .MarkTask { task: r.task, state: "completed" })
+                    small_button(mut v, "no", "Cancel", .Ghost, .StopAsking)
+                }
+            } }
             if d.is_open(r.task) {
                 for i in 0..task.steps.len() {
                     let s = task.steps[i]
                     let keys = d.book.key_text(s.keys, d.book.grounds_of(s.maps))
-                    let line = "• ${s.line()}${if s.optional { " (optional)" } else { "" }}${if keys.is_empty() { "" } else { " · key: $keys" }}"
-                    let st = v.style(ui.Style { color: .Some(if stand is .Active { t.text } else { t.muted }), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets { left: 26.0, top: 1.0, right: 0.0, bottom: 1.0 } })
-                    v.text("s$i", line, st)
+                    let line = "${if stand is .Done || d.mine.step_done(s.id) { "✓" } else { "•" }} ${s.line()}${if s.optional { " (optional)" } else { "" }}${if keys.is_empty() { "" } else { " · key: $keys" }}"
+                    let done = stand is .Done || d.mine.step_done(s.id)
+                    let st = v.style(ui.Style { color: .Some(if stand is .Active && !done { t.text } else { t.muted }), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets { left: 26.0, top: 1.0, right: 0.0, bottom: 1.0 } })
+                    v.row("s$i", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        v.text("l", line, st)
+                        if !(stand is .Done) { step_buttons(d, s, done, mut v) }
+                    }
                 }
             }
         }
     }
+}
+
+/// What you can change for one step.
+priv fn step_buttons(d: Desk, s: Step, done: bool, mut v: ui.View<Msg>) {
+    let total = std.num.max<u64>(s.count, 1)
+    let now = if done { total } else { std.num.min<u64>(d.mine.step_count(s.id), total) }
+    if total > 1 {
+        if d.asking is .Count { step, total: _ } { if step == s.id {
+            number_box(d, "How many are done, 0 to $total", mut v)
+            return
+        } }
+        tiny(mut v, "count", "$now / $total", "How many are done", .AskCount { step: s.id.clone(), total, now })
+        if !done { tiny(mut v, "more", "+1", "One more", .SetStep { step: s.id.clone(), count: now + 1, total }) }
+    }
+    if done { tiny(mut v, "undo", "Not done", "", .SetStep { step: s.id.clone(), count: 0, total }) }
+    else { tiny(mut v, "done", "Done", "Step done", .SetStep { step: s.id.clone(), count: total, total }) }
 }
 
 /// A checkbox whose text is only for screen readers.

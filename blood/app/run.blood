@@ -5,11 +5,16 @@ namespace raidmap
 priv const STATE_PATH: str = "state.json"
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), ui.WindowHost, Win } {
-        start() catch { e => {
-            std.sys.Stdio.eprintln(e.why)
-            1u8
-        } }
+    provide { std.sys.Host } {
+        // only a stand-in for TarkovTracker on this computer can use plain HTTP
+        let local = (option_after("--tracker") ?? "").starts_with("http://127.0.0.1:")
+        let web = http.ClientFetchConfig { allow_http: local, allow_private_ips: local, ..http.ClientFetchConfig.default() }
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), ui.WindowHost, Win } {
+            start() catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                1u8
+            } }
+        }
     }
 }
 
@@ -68,6 +73,10 @@ priv fn start() -> u8
     let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { prefs.map.clone() }
     app.restore(move prefs)
     for m in MODES { if (config.tokens.lookup(m) ?? "") != "" { app.desk.modes.push(m.clone()) } }
+    app.tracker.tokens = config.tokens.clone()
+    app.tracker.write = config.write_tracker
+    app.tracker.url = option_after("--tracker") ?? TRACKER_URL
+    app.now = std.f64.floor(local_now())
     app.desk.logs_dir = move logs_dir
     app.desk.auto_tick = config.auto_tick
     app.desk.state = read_state(STATE_PATH) catch { e => {
@@ -134,6 +143,16 @@ priv fn start() -> u8
     0
 }
 
+/// The text after `name` on the command line.
+priv fn option_after(name: str) -> Option<str> needs { std.sys.Env } {
+    let n: u64 = 0
+    while std.sys.Env.arg(n) is .Some(text) {
+        if text == name { return std.sys.Env.arg(n + 1) }
+        n += 1
+    }
+    .None
+}
+
 /// "+locks", "+docs", "+down", "+off", "+mini", "+exits" (the menu) and "+hover TEXT" (a mark with this text).
 priv fn App.shot_option(mut a: App, name: str) {
     if name == "+locks" { a.layers.locks = true }
@@ -153,6 +172,7 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     done.drain(mut got)
     let changed = got.len() > 0
     for one in move got { app.take(move one) }
+    if app.follow_tracker() { changed = true }
     app.settle()
     if app.dirty {
         app.paint(mut pic, density)

@@ -62,7 +62,7 @@ pub struct State {
     /// not apply the same messages again.
     @std.Json(rename: "logTime") log_time: f64 = 0.0
     /// Changes that wait for TarkovTracker.
-    @std.Json(default: true) writes: Map<str, std.json.Value>
+    @std.Json(default: true) writes: Map<str, Writes>
     /// Story steps, by game mode.
     @std.Json(default: true) story: Map<str, Vec<str>>
     @std.Json(rename: "storyFailed", default: true) story_failed: Map<str, Vec<str>>
@@ -133,6 +133,9 @@ pub enum Edit {
     Note { note: TaskNote, utc: f64, mode: str, tick: bool }
     /// All task messages up to this time are in the list.
     Heard { utc: f64 }
+    /// A change for TarkovTracker, and one that it has now.
+    Queue { mode: str, what: Update }
+    Sent { mode: str, what: Update }
 }
 
 pub fn State.apply(mut s: State, e: Edit) {
@@ -144,6 +147,16 @@ pub fn State.apply(mut s: State, e: Edit) {
             if tick { let _ = s.apply_note(note, utc, mode) } else { s.log_time = utc }
         }
         .Heard { utc } => s.log_time = std.f64.max(s.log_time, utc)
+        .Queue { mode, what } => {
+            let w = s.writes.lookup(mode) ?? Writes.new()
+            w.put(what)
+            s.writes.insert(mode.clone(), move w)
+        }
+        .Sent { mode, what } => {
+            let w = s.writes.lookup(mode) ?? Writes.new()
+            w.sent(what)
+            s.writes.insert(mode.clone(), move w)
+        }
     }
 }
 

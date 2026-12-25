@@ -40,6 +40,17 @@ pub enum Msg {
     NameText(ui.FieldChange)
     SaveName
     DropText(str)
+    /// Progress on TarkovTracker. `count` of `total` are done; a step with no count has the total 1.
+    SetStep { step: str, count: u64, total: u64 }
+    AskCount { step: str, total: u64, now: u64 }
+    AskLevel
+    NumberText(ui.FieldChange)
+    SaveNumber
+    AskFinish(u64)
+    StopAsking
+    /// A state of TarkovTracker for a task.
+    MarkTask { task: u64, state: str }
+    ReadProgress
 }
 
 pub const SIDE: f32 = 220.0
@@ -104,6 +115,7 @@ pub struct App {
     unsaved: bool = false
     tab: Tab = .Tasks
     desk: Desk
+    tracker: Tracker
     /// For `--shot`: the trader to show when the tasks are there.
     shot_who: str = ""
 }
@@ -111,7 +123,7 @@ pub struct App {
 pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
     let cam = mapview.Camera.fit(atlas[0].area, w, h, atlas[0].max_zoom.to_f64() + 1.0)
     App {
-        atlas: move atlas, cam, desk: Desk.new()
+        atlas: move atlas, cam, desk: Desk.new(), tracker: Tracker.new()
         base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
     }
 }
@@ -378,6 +390,7 @@ pub fn App.take(mut a: App, move got: Loaded) {
             return
         }
         .Note { note, utc } => {
+            a.send_note(note, utc)
             a.desk.hear(note, utc)
             a.stale = true
             return
@@ -385,6 +398,19 @@ pub fn App.take(mut a: App, move got: Loaded) {
         .Lists { state } => {
             a.desk.state = move state
             a.desk.refresh()
+            a.stale = true
+            return
+        }
+        .Progress { mode, answer, etag, progress } => {
+            a.hear_progress(mode, answer, etag, progress)
+            return
+        }
+        .Rights { token, write } => {
+            if write is .Some(yes) { a.tracker.rights.insert(move token, yes) }
+            return
+        }
+        .Sent { mode, calls, answers } => {
+            a.hear_sent(mode, calls, answers)
             a.stale = true
             return
         }
@@ -584,6 +610,25 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.unsaved = true
         }
         .DropText(name) => a.desk.set_text(name, false)
+        .SetStep { step, count, total } => a.set_step(step, count, total)
+        .AskCount { step, total, now } => {
+            a.desk.asking = .Count { step: step.clone(), total }
+            a.desk.number.set("$now")
+        }
+        .AskLevel => {
+            a.desk.asking = .Level
+            a.desk.number.set(if a.desk.mine.progress is .Some(p) { "${p.level}" } else { "" })
+        }
+        .NumberText(c) => { let _ = a.desk.number.apply_change(c) }
+        .SaveNumber => a.save_number()
+        .AskFinish(i) => a.desk.asking = .Finish(i)
+        .StopAsking => a.desk.asking = .None
+        .MarkTask { task, state } => {
+            a.desk.asking = .None
+            if task >= a.desk.book.tasks.len() { return move cmds }
+            a.queue(.Task { id: a.desk.book.tasks[task].id.clone(), state: state.clone() })
+        }
+        .ReadProgress => if a.now - a.tracker.read_at >= 5.0 { a.tracker.read_at = -1000.0 }
     }
     move cmds
 }

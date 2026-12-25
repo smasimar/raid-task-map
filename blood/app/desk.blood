@@ -18,6 +18,16 @@ pub fn order_name(o: Order) -> str {
 /// What the old game logs would change in your list.
 pub struct Offer { text: Vec<str>, last: f64, edits: Vec<Edit> }
 
+/// A question in the window that waits for you.
+pub enum Asking {
+    None
+    /// How many of a step are done.
+    Count { step: str, total: u64 }
+    Level
+    /// Whether a task is completed. The place of the task.
+    Finish(u64)
+}
+
 pub struct Desk {
     /// The game modes that have a token.
     modes: Vec<str> = []
@@ -26,6 +36,10 @@ pub struct Desk {
     book: TaskBook
     state: State
     mine: Mine = Mine {}
+    /// The progress that TarkovTracker sent. `mine` has it with the changes that wait.
+    base: Option<Progress> = .None
+    asking: Asking = .None
+    number: ui.TextField = ui.TextField {}
     filter: Filter = Filter {}
     /// What the list shows now.
     rows: Vec<Row> = []
@@ -58,6 +72,10 @@ pub fn Desk.new() -> Desk {
 /// Makes the rows again, after a change of the list, the filters or the data.
 pub fn Desk.refresh(mut d: Desk) {
     d.mine.list = d.state.list(d.mode)
+    d.mine.progress = match d.base {
+        .Some(p) => .Some(p.with(d.state.writes.lookup(d.mode) ?? Writes.new()))
+        .None => .None
+    }
     d.mine.can_take = match d.mine.progress {
         .Some(p) => available(d.book, p)
         .None => []
@@ -219,7 +237,12 @@ fn App.ask_tasks(mut a: App) {
 pub fn App.use_mode(mut a: App, mode: str) {
     a.desk.mode = mode.clone()
     a.desk.book = TaskBook.empty()
-    a.desk.mine.progress = .None
+    a.desk.base = .None
+    a.desk.asking = .None
+    a.tracker.etag = ""
+    a.tracker.line = ""
+    a.tracker.bad = false
+    a.tracker.read_at = -1000.0
     a.desk.offer = .None
     a.desk.refresh()
     a.stale = true

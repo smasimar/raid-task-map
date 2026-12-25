@@ -209,7 +209,7 @@ priv fn card_height(a: App, c: Card, mut v: ui.View<Msg>) -> f64 {
     if c.closed { return h }
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     for l in c.lines {
-        h += std.f64.ceil(v.measure_text(l.text, font).to_f64() / 205.0) * 16.0 + 2.0
+        h += std.f64.ceil(v.measure_text(l.text, font).to_f64() / if a.can_write() { 150.0 } else { 205.0 }) * 16.0 + 2.0
         if !l.keys.is_empty() { h += std.f64.ceil(v.measure_text(l.keys, font).to_f64() / 180.0) * 16.0 }
     }
     h + c.notes.len().to_f64() * 18.0
@@ -272,9 +272,22 @@ priv fn card(a: App, c: Card, mut v: ui.View<Msg>) {
                     v.text("l", "${l.text}$tail", if l.muted { muted } else { text })
                     if !l.keys.is_empty() { v.text("k", "Key: ${l.keys}", gold) }
                 }
+                if a.can_write() { card_buttons(l, mut v) }
             }
         }
         for i in 0..c.notes.len() { v.text("n$i", c.notes[i], muted) }
+    }
+}
+
+/// One less and one more for a counted step, and done.
+priv fn card_buttons(l: CardLine, mut v: ui.View<Msg>) {
+    let total = std.num.max<u64>(l.total, 1)
+    v.row("b", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+        if total > 1 {
+            if l.count > 0 { tiny(mut v, "less", "−", "One less", .SetStep { step: l.step.clone(), count: l.count - 1, total }) }
+            tiny(mut v, "more", "+", "One more", .SetStep { step: l.step.clone(), count: l.count + 1, total })
+        }
+        tiny(mut v, "done", "Done", "Step done", .SetStep { step: l.step.clone(), count: total, total })
     }
 }
 

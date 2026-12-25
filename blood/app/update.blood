@@ -4,7 +4,7 @@
 namespace raidmap
 
 /// The version of this program. A release has the tag "v" and this number.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 pub const RELEASES_URL: str = "https://api.github.com/repos/smasimar/raid-task-map/releases"
 /// The file of a release that has the program.
 priv const PROGRAM: str = "raid-task-map.exe"

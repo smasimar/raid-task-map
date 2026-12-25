@@ -1,6 +1,6 @@
 Package {
     name: "raidmap"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "raidmap.main"
     ffi: Ffi {
         symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW", "GetModuleFileNameW", "SetCurrentDirectoryW", "MessageBoxW", "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW", "CloseHandle", "FindWindowW", "ShowWindow", "IsIconic", "SetForegroundWindow", "OpenClipboard", "EmptyClipboard", "SetClipboardData", "CloseClipboard", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "RtlMoveMemory"]

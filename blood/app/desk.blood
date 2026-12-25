@@ -2,7 +2,7 @@
 namespace raidmap
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Tasks, Map, Crafts }
+pub enum Tab { Story, Tasks, Map, Crafts }
 
 @derive(Copy, Eq)
 pub enum Menu { Closed, Map, Order, Exits, Maps, Crafts, Prices }
@@ -250,7 +250,10 @@ pub fn App.use_mode(mut a: App, mode: str) {
     a.ask_things()
     a.bench.book = .None
     a.bench.rows = []
+    a.tale.book = .None
+    a.tale.views = []
     if a.tab is .Crafts { a.ask_crafts(false) }
+    if a.tab is .Story { a.ask_story(false) }
 }
 
 fn App.ask_past(mut a: App, quiet: bool) {

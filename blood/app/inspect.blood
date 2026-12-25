@@ -139,3 +139,35 @@ pub fn print_crafts(mode: str, dir: str) needs { http.Client, std.sys.Fs, std.sy
         }
     }
 }
+
+/// Prints the story chapters and their steps, to compare them with the page. Two steps of each
+/// chapter are marked.
+pub fn print_story(mode: str, dir: str) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { NoFile } {
+    let b = story_book(mode, false, dir)?
+    let routes: Option<RouteBook> = .None
+    let file: Option<Vec<u8>> = try { std.sys.Fs.read("story_routes.json")? }
+    if file is .Some(text) { routes = read_routes(text) }
+    let done: Set<str> = Set.new()
+    let failed: Set<str> = Set.new()
+    for c in b.chapters { for i in 0..c.steps.len() {
+        if i % 4 == 1 { done.insert(c.steps[i].id.clone()) }
+        if i % 7 == 3 && i % 4 != 1 { failed.insert(c.steps[i].id.clone()) }
+    } }
+    let m = StoryMarks { done: move done, failed: move failed }
+    for c in b.chapters {
+        std.sys.Stdio.eprintln("# ${c.number} ${c.id} ${c.name} ${c.wiki} | ${c.about} | ${c.starts} | ${c.notes} | ${c.reward} | ${joined_with(c.needs, ", ")}")
+        for (find, hide) in [("", false), ("the", true)] {
+            print_chapter(chapter_view(c, m, find, hide))
+            if routes is .Some(r) { if r.chapter == c.id { for one in r.routes { print_chapter(route_view(c, r, one, m, find, hide)) } } }
+        }
+    }
+}
+
+priv fn print_chapter(v: ChapterView) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("= ${v.done}/${v.all}")
+    for r in v.rows {
+        let tags: Vec<str> = []
+        for t in r.tags { tags.push(t.0.clone()) }
+        std.sys.Stdio.eprintln("${if r.kind is .Kid { "  " } else { "" }}${r.id} ${if r.done { "D" } else { "" }}${if r.failed { "F" } else { "" }}${if r.blocked { "B" } else { "" }} ${r.text} [${joined_with(tags, "; ")}] ${r.opens} ${r.wiki}")
+    }
+}

@@ -1,0 +1,199 @@
+/// The story chapters, with the data of the Python tests and the page tests.
+namespace raidmap
+
+priv const EDITIONS: str = r#"{"data":{"storyChapters":[
+ {"id":"two","name":"@tt:overlay:/two/name","order":2,"wikiLink":"@tt:overlay:/two/wiki","chapterRequirements":[{"id":"one","name":"@tt:overlay:/two/req"}],"mutuallyExclusiveQuestPairs":[["sa","sb"]],"notes":"uses `field`",
+  "endings":[{"id":"e1","systemName":"EscapedFromTarkov"}],
+  "objectives":{"x":{"id":"x","order":1,"description":"@tt:overlay:/two/x","type":"main","sourceQuestId":"sa"}}},
+ {"id":"one","name":"@tt:overlay:/one/name","order":1,"wikiLink":"@tt:overlay:/one/wiki","rewards":{"description":"@tt:overlay:/one/reward"},
+  "objectives":{
+   "d":{"id":"d","order":4,"description":"@tt:overlay:/one/d","type":"main","sourceQuestId":"s3"},
+   "a":{"id":"a","order":1,"description":"@tt:overlay:/one/a","type":"main","sourceQuestId":"s1","completionPolicy":"tutorial","unlocks":[{"type":"trader","id":"t1","name":"@tt:overlay:/one/t1"},{"type":"trader","id":"t2","name":"@tt:overlay:/none"}]},
+   "b":{"id":"b","order":2,"description":"@tt:overlay:/one/b","type":"main","sourceQuestId":"s2"},
+   "c":{"id":"c","order":3,"description":"@tt:overlay:/one/c","type":"optional","sourceQuestId":"s2","parentObjectiveId":"b"}}}]}}"#
+priv const STRINGS: str = r#"{"data":{"strings":{"@tt:pve:items:1":"no","@tt:overlay:/one/name":"Tour","@tt:overlay:/one/wiki":"https://wiki.test/wiki/Tour","@tt:overlay:/one/reward":"An achievement",
+ "@tt:overlay:/one/a":"Escape Ground Zero","@tt:overlay:/one/t1":"Therapist","@tt:overlay:/one/b":"Locate the fallen plane","@tt:overlay:/one/c":"Collect the cash","@tt:overlay:/one/d":"Something else entirely",
+ "@tt:overlay:/two/name":"Falling Skies","@tt:overlay:/two/wiki":"https://wiki.test/wiki/Falling_Skies","@tt:overlay:/two/req":"Tour","@tt:overlay:/two/x":"Talk to Prapor"}}}"#
+
+priv fn story_step(id: str, text: str, stage: str) -> StoryStep {
+    StoryStep { id: id.clone(), text: text.clone(), stage: stage.clone(), optional: false, parent: "", ending: "", tutorial: false, opens: [], wiki: "" }
+}
+
+test "a step links to the closest heading, or to the heading of its stage" {
+    let steps: Vec<StoryStep> = [story_step("1", "Locate the fallen plane", "s"), story_step("2", "Collect the cash", "s"), story_step("3", "Hand over the cash to Therapist", "t"), story_step("4", "Talk to Ragman", "u")]
+    let heads: Vec<WikiHead> = [wiki_head("Locate_the_fallen_plane", "Locate the fallen plane"), wiki_head("Hand_cash", "(<i>Optional</i>) Hand over 2,000 USD to Therapist"), wiki_head("Ragman", "Ragman - Interchange")]
+    link_steps(mut steps, "W", heads)
+    assert steps[0].wiki == "W#Locate_the_fallen_plane"
+    assert steps[1].wiki == "W#Locate_the_fallen_plane"
+    // markup in a heading is not read
+    assert steps[2].wiki == "W#Hand_cash"
+    // one shared word of two is not enough
+    assert steps[3].wiki == "W"
+}
+
+test "headings of the wiki" {
+    let heads = read_heads(bytes(r#"{"parse":{"sections":[{"level":"2","anchor":"Guide","line":"Guide"},{"level":"3","anchor":"L","line":"Locate the fallen plane"},{"level":"3","anchor":"R","line":"Rewards"},{"level":"4","anchor":"D","line":"Decision: A"},{"level":"3","anchor":"X","line":"Decisions of all"}]}}"#))
+    assert heads.len() == 2 && heads[0].anchor == "L" && heads[1].anchor == "X"
+    assert read_heads(bytes("{}")).len() == 0
+    assert heads_url("https://w/wiki/Falling_Skies").ends_with("&page=Falling_Skies")
+    assert heads_url("https://w/wiki/A&B").ends_with("&page=A%26B")
+}
+
+test "chapters in order, with their text" {
+    let b = read_story("pve", bytes(EDITIONS), bytes(STRINGS))?
+    assert b.chapters.len() == 2 && b.chapters[0].name == "Tour" && b.chapters[1].name == "Falling Skies"
+    let c = b.chapters[0]
+    assert c.reward == "An achievement" && c.steps.len() == 4
+    assert c.steps[0].id == "a" && c.steps[0].tutorial && !c.steps[0].optional && c.steps[0].opens == ["trader Therapist"]
+    assert c.steps[2].optional && c.steps[2].parent == "b"
+    let d = b.chapters[1]
+    assert d.needs == ["Tour"] && d.pairs.len() == 1 && d.pairs[0].1 == "sb" && d.endings[0].1 == "Escaped From Tarkov"
+    // a note for developers is not shown
+    assert d.notes == ""
+}
+
+test "ending routes from their file" {
+    let r = read_routes(bytes(r#"{"chapter":"c","source":{"title":"T"},"escapeText":"Run","sections":{"s":{"title":"S","steps":[{"id":"x","escape":true},{"kind":"note","text":"N"},{"ref":"r","text":"R"}]}},"routes":[{"id":"1","name":"One","sections":["s"]}]}"#))
+    assert r is .Some(b) && b.sections[0].steps[0].text == "Run" && b.sections[0].steps[1].mark == "" && b.sections[0].steps[2].mark == "r"
+    assert read_routes(bytes(r#"{"source":{},"sections":{},"routes":[{"id":"x","sections":["missing"]}]}"#)) is .None
+    assert read_routes(bytes("{}")) is .None
+}
+
+priv const ROUTES: str = r#"{"chapter":"skies","source":{"title":"Endings chart","author":"Someone","version":"1.0","url":"https://w/Endings"},"sections":{
+ "start":{"title":"The case","steps":[{"kind":"note","text":"Decision: keep the case or not."},{"ref":"f3","text":"Route text for the last step"},{"id":"r-keep","text":"Keep the case","choice":"A"},{"id":"r-give","text":"Give the case","choice":"B"},{"id":"r-extra","text":"Pay more","if":"You kept the case","when":"A"}]},
+ "one":{"title":"Route one","steps":[{"id":"r-one","text":"Do route one","achievement":"Fast","mandatory":true},{"id":"r-opt","text":"Optional thing","optional":true}]},
+ "two":{"title":"Route two","steps":[{"id":"r-two","text":"Do route two"}]}},
+ "routes":[{"id":"one","name":"One","sections":["start","one"]},{"id":"two","name":"Two","sections":["start","two"]}]}"#
+
+priv fn chapter_of(id: str, name: str, number: u64, move steps: Vec<StoryStep>) -> Chapter {
+    Chapter { id: id.clone(), name: name.clone(), number, wiki: "W", about: "", starts: "", notes: "", reward: "", needs: [], pairs: [], endings: [], steps: move steps }
+}
+
+priv fn told() -> App fails { std.json.Bad } {
+    let app = on_tasks()?
+    app.tale.routes = read_routes(bytes(ROUTES))
+    let _ = on(mut app, .Tab(.Story), ui.Cmds.new())
+    let one: Vec<StoryStep> = [story_step("s1", "Escape Ground Zero", "q1"), story_step("s2", "Hand over cash to Therapist", "q2"), story_step("s4", "Talk to Ragman", "q3"), story_step("s3", "Collect the cash", "q2")]
+    one[0].tutorial = true
+    one[3].optional = true
+    one[3].parent = "s2"
+    let two: Vec<StoryStep> = [story_step("f1", "Path A step", "qa"), story_step("f2", "Path B step", "qb"), story_step("f3", "Last step", "qc")]
+    two[2].wiki = "W#Last"
+    let b = StoryBook { mode: app.desk.mode.clone(), chapters: [chapter_of("tour", "Tour", 1, move one), chapter_of("skies", "Falling Skies", 2, move two)] }
+    b.chapters[1].pairs = [("qa", "qb")]
+    let mode = b.mode.clone()
+    app.take(.Story { mode: move mode, book: .Some(move b), why: "" })
+    app.settle()
+    move app
+}
+
+priv fn act(mut a: App, move m: Msg) {
+    let _ = on(mut a, move m, ui.Cmds.new())
+    a.settle()
+}
+
+priv fn count(a: App) -> str { "${a.tale.views[a.tale.at].done}/${a.tale.views[a.tale.at].all}" }
+
+priv fn row_of(a: App, text: str) -> StoryRow {
+    for r in a.tale.views[a.tale.at].rows { if r.text == text { return r.clone() } }
+    StoryRow { kind: .Note, id: "", text: "" }
+}
+
+priv fn last_marks(a: App) -> str {
+    if a.desk.edits.len() == 0 { return "" }
+    match a.desk.edits[a.desk.edits.len() - 1] {
+        .Story { mode: _, done, undone, failed, unfailed } => "${joined_with(done, ",")}|${joined_with(undone, ",")}|${joined_with(failed, ",")}|${joined_with(unfailed, ",")}"
+        _ => ""
+    }
+}
+
+test "the steps of a chapter and their marks" {
+    let app = told()?
+    // a tutorial step is done; an optional step does not count
+    assert count(app) == "1/3"
+    let rows = app.tale.views[0].rows.clone()
+    assert rows.len() == 4 && rows[2].text == "Collect the cash" && rows[2].kind is .Kid && rows[0].fixed && rows[0].done
+    act(mut app, .StepDone("s2"))
+    assert last_marks(app) == "s2|||" && count(app) == "2/3"
+    act(mut app, .StepDone("s2"))
+    assert last_marks(app) == "|s2||" && count(app) == "1/3"
+    act(mut app, .StepDone("s2"))
+    act(mut app, .StepDone("s4"))
+    assert app.tale.views[0].complete()
+}
+
+test "a choice of two paths, failed steps, and the buttons for all steps" {
+    let app = told()?
+    act(mut app, .Chapter(1))
+    assert app.prefs().chapter == "skies"
+    assert row_of(app, "Path A step").tags[0].0 == "Choice: path A" && row_of(app, "Path B step").tags[0].0 == "Choice: path B"
+    act(mut app, .StepDone("f2"))
+    assert row_of(app, "Path A step").blocked && count(app) == "1/2"
+    act(mut app, .HideSteps)
+    assert app.tale.views[1].rows.len() == 1 && app.tale.views[1].rows[0].text == "Last step"
+    act(mut app, .HideSteps)
+    act(mut app, .MarkAll(false))
+    assert last_marks(app) == "|f2||" && !row_of(app, "Path A step").blocked
+    act(mut app, .MarkAll(true))
+    assert last_marks(app) == "f3|||"
+    act(mut app, .StepFailed("f3"))
+    assert row_of(app, "Last step").failed && !row_of(app, "Last step").done && count(app) == "0/2"
+    act(mut app, .StepDone("f3"))
+    assert row_of(app, "Last step").done && !row_of(app, "Last step").failed
+    act(mut app, .StepFailed("f3"))
+    act(mut app, .StepFailed("f3"))
+    assert !row_of(app, "Last step").done && !row_of(app, "Last step").failed
+    act(mut app, .StepFailed("f1"))
+    act(mut app, .MarkAll(false))
+    assert last_marks(app) == "|||f1"
+}
+
+test "the ending routes" {
+    let app = told()?
+    // a chapter with no routes has none open
+    act(mut app, .Route("one"))
+    assert app.tale.open_route(0) is .None
+    act(mut app, .Chapter(1))
+    let rows = app.tale.views[1].rows.clone()
+    assert rows[0].text == "The case" && rows[0].kind is .Heading && rows[1].kind is .Note && app.prefs().route == "one"
+    assert row_of(app, "Route text for the last step").wiki == "W#Last" && row_of(app, "Keep the case").wiki == "https://w/Endings"
+    assert row_of(app, "Do route one").tags.len() == 2 && row_of(app, "Pay more").tags[0].0 == "If: You kept the case"
+    // the main steps, and the case choice once
+    assert count(app) == "0/3"
+    act(mut app, .StepDone("f3"))
+    assert count(app) == "1/3"
+    act(mut app, .StepDone("r-give"))
+    assert row_of(app, "Keep the case").blocked && row_of(app, "Pay more").blocked && count(app) == "2/3"
+    act(mut app, .StepDone("r-give"))
+    act(mut app, .StepDone("r-keep"))
+    assert !row_of(app, "Pay more").blocked && count(app) == "2/4"
+    act(mut app, .MarkAll(true))
+    assert last_marks(app) == "r-one|||"
+    act(mut app, .MarkAll(false))
+    assert last_marks(app) == "|f3,r-keep,r-one||"
+    act(mut app, .Route("two"))
+    assert row_of(app, "Route two").kind is .Heading
+    act(mut app, .Route(""))
+    assert app.tale.views[1].rows.len() == 3
+}
+
+test "a search moves to the first chapter with a match" {
+    let app = told()?
+    act(mut app, .Chapter(1))
+    app.tale.find.set("RAGMAN")
+    app.stale = true
+    app.settle()
+    assert app.tale.at == 0 && !app.tale.views[1].hit && app.tale.views[0].rows.len() == 1
+}
+
+test "chapters load one time for each game mode" {
+    let app = told()?
+    app.outbox = []
+    act(mut app, .Tab(.Tasks))
+    act(mut app, .Tab(.Story))
+    assert app.outbox.len() == 0
+    app.use_mode("pvp-season")
+    assert app.tale.book is .None && app.tale.asked == "pvp-season"
+    app.take(.Story { mode: "pvp-season", book: .None, why: "offline" })
+    assert app.tale.problem == "offline"
+}

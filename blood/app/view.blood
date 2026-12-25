@@ -18,6 +18,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             v.scroll("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v =>
                 v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(10.0) }) { mut v =>
                     v.row("tabs", ui.Box { gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                        choice(mut v, "story", "Story", a.tab is .Story, .Tab(.Story))
                         choice(mut v, "tasks", "Tasks", a.tab is .Tasks, .Tab(.Tasks))
                         choice(mut v, "map", "Map", a.tab is .Map, .Tab(.Map))
                         choice(mut v, "crafts", "Crafts", a.tab is .Crafts, .Tab(.Crafts))
@@ -27,12 +28,16 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                         let gold = v.style(ui.Style { color: .Some(if a.tracker.error.is_empty() { ui.Color.from_rgb(0xe8c36a, 1.0) } else { ui.Color.srgb(255, 120, 90, 1.0) }), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 2.0) })
                         v.text("waits", waits, gold)
                     }
-                    if a.tab is .Tasks { trader_list(a, mut v) } else if a.tab is .Crafts { station_list(a, mut v) } else { map_side(a, mut v) }
+                    if a.tab is .Tasks { trader_list(a, mut v) } else if a.tab is .Crafts { station_list(a, mut v) } else if a.tab is .Story { chapter_list(a, mut v) } else { map_side(a, mut v) }
                 }
             }
         }
         if a.tab is .Tasks {
             tasks_page(a, mut v)
+            return
+        }
+        if a.tab is .Story {
+            story_page(a, mut v)
             return
         }
         if a.tab is .Crafts {

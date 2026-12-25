@@ -136,6 +136,8 @@ pub enum Edit {
     /// A change for TarkovTracker, and one that it has now.
     Queue { mode: str, what: Update }
     Sent { mode: str, what: Update }
+    /// Marks of story steps.
+    Story { mode: str, done: Vec<str>, undone: Vec<str>, failed: Vec<str>, unfailed: Vec<str> }
 }
 
 pub fn State.apply(mut s: State, e: Edit) {
@@ -147,6 +149,7 @@ pub fn State.apply(mut s: State, e: Edit) {
             if tick { let _ = s.apply_note(note, utc, mode) } else { s.log_time = utc }
         }
         .Heard { utc } => s.log_time = std.f64.max(s.log_time, utc)
+        .Story { mode, done, undone, failed, unfailed } => s.tick_story(mode, done, undone, failed, unfailed)
         .Queue { mode, what } => {
             let w = s.writes.lookup(mode) ?? Writes.new()
             w.put(what)
@@ -208,6 +211,10 @@ pub struct Prefs {
     auto_view: bool = true
     @std.Json(default: true) trail: Trail
     tab: str = "tasks"
+    /// The Story tab: the selected chapter and ending route, and whether done steps are hidden.
+    chapter: str = ""
+    route: str = ""
+    hide_steps: bool = false
     /// The Crafts tab: the order, the kind of flea price, trader prices, and the hidden stations.
     craft_order: str = "Level"
     lowest: bool = false

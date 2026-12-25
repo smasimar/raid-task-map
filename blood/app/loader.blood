@@ -19,6 +19,8 @@ pub enum Want {
     Send { mode: str, token: str, calls: Vec<Call> }
     /// The crafts and their prices. `again`: also when the saved files are new.
     Crafts { mode: str, again: bool }
+    /// The story chapters.
+    Story { mode: str, again: bool }
     /// A small picture.
     Icon
 }
@@ -45,6 +47,7 @@ pub enum Loaded {
     Rights { token: str, write: Option<bool> }
     Sent { mode: str, calls: Vec<Call>, answers: Vec<Answer> }
     Crafts { mode: str, book: Option<CraftBook>, why: str }
+    Story { mode: str, book: Option<StoryBook>, why: str }
     Icon { url: str, picture: image.Image }
     /// An icon that does not exist. The program works without it.
     Nothing
@@ -71,7 +74,7 @@ pub fn cache_name(url: str) -> str {
 /// Map pictures stay as they are. The game data changes with each patch.
 priv const DATA_AGE_NS: i64 = 21_600_000_000_000
 
-priv fn is_data(url: str) -> bool { url.starts_with("https://json.tarkov.dev/") }
+priv fn is_data(url: str) -> bool { url.starts_with("https://json.tarkov.dev/") || url.contains("/api/") || url.contains("/api.php") }
 
 /// The bytes of `url`, from the folder `dir` when they are there and new enough. An old file is
 /// used when the network has no answer.
@@ -141,6 +144,38 @@ priv fn load_crafts(mode: str, again: bool, dir: str) -> Loaded needs { http.Cli
     .Crafts { mode: mode.clone(), book: .Some(move book), why: "" }
 }
 
+/// The chapters change only with a game patch.
+pub const STORY_AGE_NS: i64 = 86_400_000_000_000
+
+pub fn story_book(mode: str, again: bool, dir: str) -> StoryBook needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
+    let from = "https://tarkovtracker.org/api/tarkov"
+    let age: i64 = if again { 0 } else { STORY_AGE_NS }
+    let start = std.sys.Clock.wall().ns
+    let list = "$from/editions?gameMode=$mode"
+    let book = read_story(mode, fetch_within(list, dir, age)?, fetch_within("$from/strings?lang=en&gameMode=$mode", dir, age)?) catch {
+        std.json.Bad { .. } => fail NoFile { why: "unknown data" }
+        e => fail e
+    }
+    for i in 0..book.chapters.len() {
+        let page = book.chapters[i].wiki.clone()
+        // with no answer of the wiki, the steps link to the page of the chapter
+        let heads: Vec<WikiHead> = []
+        if !page.is_empty() { heads = read_heads(fetch_within(heads_url(page), dir, age) catch { _ => [] }) }
+        link_steps(mut book.chapters[i].steps, page, heads)
+    }
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat("$dir/${cache_name(list)}")? }
+    if stat is .Some(s) {
+        book.fetched = local_of(s.modified.ns)
+        book.stale = if again { s.modified.ns < start - 2_000_000_000 } else { start - s.modified.ns > STORY_AGE_NS }
+    }
+    move book
+}
+
+priv fn load_story(mode: str, again: bool, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let book = story_book(mode, again, dir) catch { e => return .Story { mode: mode.clone(), book: .None, why: e.why.clone() } }
+    .Story { mode: mode.clone(), book: .Some(move book), why: "" }
+}
+
 priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.sys.Clock } {
     match job.want {
         .Tile { layer, id } => {
@@ -174,6 +209,7 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.
         .Past { logs, mode, quiet } => .Past { past: past_changes(logs, mode), quiet }
         .Progress { mode, token, etag } => get_progress(job.url, mode, token, etag)
         .Crafts { mode, again } => load_crafts(mode, again, dir)
+        .Story { mode, again } => load_story(mode, again, dir)
         .Icon => {
             let bytes = fetch(job.url, dir) catch { _ => return .Nothing }
             let img = image.decode(bytes, image.Caps.default()) catch { _ => return .Nothing }

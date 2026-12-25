@@ -1,0 +1,604 @@
+/// The story chapters from TarkovTracker.org, with a link to the wiki for each step.
+///
+/// TarkovTracker lists the steps of each chapter, with their text in a separate table. The wiki page
+/// of a chapter has a guide with a heading for each stage. A step links to the heading whose words
+/// are most like the words of the step. With no close heading it uses the heading of another step of
+/// the same stage, or else the top of the page. The game logs do not show story progress, so you
+/// mark the steps yourself.
+namespace raidmap
+
+/// The lowest score of a heading that a step links to.
+priv const MATCH: f64 = 0.45
+priv const COMMON: str = " the a an of to and or in on for from with any your you at by is be it that this i "
+
+pub struct StoryStep {
+    id: str
+    text: str
+    optional: bool
+    stage: str
+    parent: str
+    ending: str
+    /// The game does it in the tutorial: it is always done.
+    tutorial: bool
+    /// What it opens: "trader Therapist".
+    opens: Vec<str>
+    wiki: str
+}
+
+pub struct Chapter {
+    id: str
+    name: str
+    number: u64
+    wiki: str
+    about: str
+    starts: str
+    notes: str
+    reward: str
+    needs: Vec<str>
+    /// Pairs of stages where you do only one.
+    pairs: Vec<(str, str)>
+    /// The ids and names of the endings. You get only one.
+    endings: Vec<(str, str)>
+    steps: Vec<StoryStep>
+}
+
+pub struct StoryBook { mode: str, fetched: f64 = 0.0, stale: bool = false, chapters: Vec<Chapter> }
+
+/// A heading of a wiki page.
+pub struct WikiHead { anchor: str, words: Vec<str> }
+
+/// The words of a text in small letters, one time each, without markup and very common words.
+priv fn words_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.with_capacity(16)
+    let low = std.text.ascii_lower_str(text)
+    let inside = false
+    for i in 0..=low.len() {
+        let c = if i < low.len() { low.byte(i) } else { ' ' }
+        if c == '<' && low.contains(">") { inside = true }
+        if !inside && (c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+            word.push_byte(c)
+            continue
+        }
+        if inside {
+            if c == '>' { inside = false }
+            continue
+        }
+        if word.len() == 0 { continue }
+        let one = word.to_str() catch { _ => "" }
+        word = std.bytes.Bytes.with_capacity(16)
+        if !COMMON.contains(" $one ") && !has(out, one) { out.push(move one) }
+    }
+    move out
+}
+
+/// Half the shared part of all words, half the part of the words of the step that the heading has.
+priv fn likeness(step: [str], head: [str]) -> f64 {
+    let same: f64 = 0.0
+    for w in step { if has(head, w) { same += 1.0 } }
+    if same == 0.0 { return 0.0 }
+    0.5 * same / (step.len().to_f64() + head.len().to_f64() - same) + 0.5 * same / step.len().to_f64()
+}
+
+pub fn wiki_head(anchor: str, line: str) -> WikiHead { WikiHead { anchor: anchor.clone(), words: words_in(line) } }
+
+/// The headings below level 2 of the answer of the wiki. Rewards and decisions are not steps.
+pub fn read_heads(json: Vec<u8>) -> Vec<WikiHead> {
+    let out: Vec<WikiHead> = []
+    let .Some(page) = child_of(std.json.Cursor.new(json), "parse") else { return move out }
+    each(page, "sections") { s =>
+        let line = text_of(s, "line")
+        let level = text_of(s, "level")
+        if level.is_empty() || level == "1" || level == "2" || starts_word(line, "Rewards") || starts_word(line, "Decision") { return }
+        out.push(wiki_head(text_of(s, "anchor"), line))
+    }
+    move out
+}
+
+priv fn starts_word(text: str, word: str) -> bool {
+    if !text.starts_with(word) { return false }
+    if text.len() == word.len() { return true }
+    let c = text.byte(word.len())
+    !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_')
+}
+
+/// Gives each step its link.
+pub fn link_steps(mut steps: Vec<StoryStep>, page: str, heads: [WikiHead]) {
+    let found: Vec<str> = []
+    let stages: Map<str, str> = Map.new()
+    for s in steps {
+        let mine = words_in(s.text)
+        let best = 0.0
+        let anchor = ""
+        for h in heads {
+            let n = likeness(mine, h.words)
+            if n > best {
+                best = n
+                anchor = h.anchor.clone()
+            }
+        }
+        if best < MATCH { anchor = "" }
+        // the first linked step of a stage gives its heading to the other steps
+        if !anchor.is_empty() && !stages.contains(s.stage) { stages.insert(s.stage.clone(), anchor.clone()) }
+        found.push(move anchor)
+    }
+    for i in 0..steps.len() {
+        let anchor = if found[i].is_empty() { stages.lookup(steps[i].stage) ?? "" } else { found[i].clone() }
+        steps[i].wiki = if anchor.is_empty() || page.is_empty() { page.clone() } else { "$page#$anchor" }
+    }
+}
+
+/// The address that gives the headings of a wiki page.
+pub fn heads_url(page: str) -> str {
+    let cut: Option<str> = try { page.split_once("/wiki/")?.after.clone() }
+    let name = cut ?? ""
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    let hex = "0123456789ABCDEF"
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        // "%" stays: the address of a page is already in the form for a web address
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '~' || c == '/' || c == '%' { out.push_byte(c) }
+        else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((c / 16).to_u64()))
+            out.push_byte(hex.byte((c % 16).to_u64()))
+        }
+    }
+    "https://escapefromtarkov.fandom.com/api.php?action=parse&prop=sections&format=json&redirects=1&page=${out.to_str() catch { _ => "" }}"
+}
+
+/// The chapters in their order. The links of the steps come later, with `link_steps`.
+pub fn read_story(mode: str, editions: Vec<u8>, strings: Vec<u8>) -> StoryBook fails { std.json.Bad } {
+    let table: Map<str, str> = Map.new()
+    let texts = std.json.Cursor.new(strings).field("data")?
+    let _ = try {
+        let all = texts.field("strings")?
+        while all.next_field()? is .Some(m) {
+            // most of the table is about items and tasks
+            let key = std.text.from_utf8_lossy(m.key_raw)
+            if key.starts_with("@tt:overlay:") { table.insert(move key, m.value.as_str()?) }
+        }
+    }
+    let data = std.json.Cursor.new(editions).field("data")?
+    let _ = data.field("storyChapters")?
+    let list: Vec<Chapter> = []
+    each(data, "storyChapters") { c =>
+        let id = text_of(c, "id")
+        let steps: Vec<(f64, StoryStep)> = []
+        each_member(c, "objectives") { _, o =>
+            steps.push((number_of(o, "order") ?? 0.0, StoryStep {
+                id: text_of(o, "id"), text: said(table, o, "description"), optional: text_of(o, "type") == "optional"
+                stage: text_of(o, "sourceQuestId"), parent: text_of(o, "parentObjectiveId"), ending: text_of(o, "endingId")
+                tutorial: text_of(o, "completionPolicy") == "tutorial", opens: opened(table, o), wiki: ""
+            }))
+        }
+        steps.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+        let ordered: Vec<StoryStep> = []
+        for s in move steps { ordered.push(s.1.clone()) }
+        let needs: Vec<str> = []
+        each(c, "chapterRequirements") { r => needs.push(or_else(said(table, r, "name"), text_of(r, "id"))) }
+        let pairs: Vec<(str, str)> = []
+        each(c, "mutuallyExclusiveQuestPairs") { p =>
+            let two: Vec<str> = []
+            let both = p.clone()
+            let _ = try { while both.next_elem()? is .Some(e) { two.push(e.as_str()?) } }
+            if two.len() == 2 { pairs.push((two[0].clone(), two[1].clone())) }
+        }
+        let endings: Vec<(str, str)> = []
+        each(c, "endings") { e => endings.push((text_of(e, "id"), spaced(text_of(e, "systemName")))) }
+        let starts = ""
+        if child_of(c, "activation") is .Some(a) { starts = said(table, a, "summary") }
+        let reward = ""
+        if child_of(c, "rewards") is .Some(r) { reward = said(table, r, "description") }
+        list.push(Chapter {
+            name: or_else(said(table, c, "name"), id), number: (number_of(c, "order") ?? 0.0).to_u64(), wiki: said(table, c, "wikiLink")
+            about: for_readers(said(table, c, "description")), starts: for_readers(starts), notes: for_readers(said(table, c, "notes")), reward: move reward
+            needs: move needs, pairs: move pairs, endings: move endings, steps: move ordered, id: move id
+        })
+    }
+    list.sort_by { a, b => a.number.cmp(b.number) }
+    StoryBook { mode: mode.clone(), chapters: move list }
+}
+
+/// A text of the data: the text itself, or a key of the table.
+priv fn said(table: Map<str, str>, c: std.json.Cursor, key: str) -> str {
+    let v = text_of(c, key)
+    if v.starts_with("@tt:") { table.lookup(v) ?? "" } else { move v }
+}
+
+priv fn or_else(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+priv fn opened(table: Map<str, str>, o: std.json.Cursor) -> Vec<str> {
+    let out: Vec<str> = []
+    each(o, "unlocks") { u =>
+        let name = said(table, u, "name")
+        if !name.is_empty() { out.push("${text_of(u, "type")} $name") }
+    }
+    move out
+}
+
+/// Some notes of TarkovTracker are for its developers, with field names in backticks.
+priv fn for_readers(text: str) -> str { if text.contains("`") { "" } else { text.clone() } }
+
+/// "EscapedFromTarkov" as "Escaped From Tarkov".
+fn spaced(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len() + 4)
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if i > 0 && c >= 'A' && c <= 'Z' && name.byte(i - 1) >= 'a' && name.byte(i - 1) <= 'z' { out.push_byte(' ') }
+        out.push_byte(c)
+    }
+    out.to_str() catch { _ => name.clone() }
+}
+
+// ---------------------------------------------------------------- ending routes
+
+/// A step of an ending route, or a note with no `mark`.
+pub struct RouteStep {
+    /// The id of its done or failed mark: that of the TarkovTracker step, when there is one.
+    mark: str
+    text: str
+    optional: bool
+    /// The side of the case choice that this step takes: "A" or "B".
+    choice: str
+    /// It applies only in this case, and `when` is the side of the choice for it.
+    only_if: str
+    when: str
+    mandatory: bool
+    award: str
+}
+
+pub struct RouteSection { id: str, title: str, steps: Vec<RouteStep> }
+pub struct Route { id: str, name: str, sections: Vec<str> }
+
+/// The ending routes of The Ticket, written by hand from a flowchart (`story_routes.json`).
+pub struct RouteBook {
+    chapter: str
+    title: str
+    author: str
+    version: str
+    url: str
+    sections: Vec<RouteSection>
+    routes: Vec<Route>
+}
+
+/// `.None` when the file is not complete.
+pub fn read_routes(json: Vec<u8>) -> Option<RouteBook> {
+    let root = std.json.Cursor.new(json)
+    let .Some(source) = child_of(root, "source") else { return .None }
+    let escape = text_of(root, "escapeText")
+    let sections: Vec<RouteSection> = []
+    each_member(root, "sections") { id, s =>
+        let steps: Vec<RouteStep> = []
+        each(s, "steps") { t =>
+            let note = text_of(t, "kind") == "note"
+            steps.push(RouteStep {
+                mark: if note { "" } else { or_else(text_of(t, "ref"), text_of(t, "id")) }
+                text: if flag(t, "escape") { escape.clone() } else { text_of(t, "text") }
+                optional: flag(t, "optional"), choice: text_of(t, "choice"), only_if: text_of(t, "if"), when: text_of(t, "when")
+                mandatory: flag(t, "mandatory"), award: text_of(t, "achievement")
+            })
+        }
+        sections.push(RouteSection { id: id.clone(), title: text_of(s, "title"), steps: move steps })
+    }
+    let routes: Vec<Route> = []
+    each(root, "routes") { r => routes.push(Route { id: text_of(r, "id"), name: text_of(r, "name"), sections: texts_of(r, "sections") }) }
+    for r in routes {
+        for k in r.sections {
+            let there = false
+            for s in sections { if s.id == k { there = true } }
+            if !there { return .None }
+        }
+    }
+    if routes.len() == 0 { return .None }
+    .Some(RouteBook {
+        chapter: text_of(root, "chapter"), title: text_of(source, "title"), author: text_of(source, "author")
+        version: text_of(source, "version"), url: text_of(source, "url"), sections: move sections, routes: move routes
+    })
+}
+
+/// The steps of a route, without the notes.
+fn RouteBook.steps(b: RouteBook, r: Route) -> Vec<RouteStep> {
+    let out: Vec<RouteStep> = []
+    for k in r.sections { for s in b.sections { if s.id == k { for t in s.steps { if !t.mark.is_empty() { out.push(t.clone()) } } } } }
+    move out
+}
+
+// ---------------------------------------------------------------- what the tab shows
+
+@derive(Copy, Eq)
+pub enum TagKind { Plain, Path, Failed, Must, Award }
+
+@derive(Copy, Eq)
+pub enum RowKind { Step, Kid, Heading, Note }
+
+pub struct StoryRow {
+    kind: RowKind
+    id: str
+    text: str
+    tags: Vec<(str, TagKind)> = []
+    opens: str = ""
+    wiki: str = ""
+    done: bool = false
+    failed: bool = false
+    /// A step of a side that you did not take.
+    blocked: bool = false
+    /// Done in the tutorial: it has no buttons.
+    fixed: bool = false
+}
+
+pub struct ChapterView {
+    /// Done steps, of the steps that count.
+    done: u64
+    all: u64
+    rows: Vec<StoryRow>
+    /// The search finds a step of it.
+    hit: bool
+}
+
+fn ChapterView.complete(c: ChapterView) -> bool { c.all > 0 && c.done == c.all }
+
+/// The done and failed marks of a game mode.
+pub struct StoryMarks { done: Set<str>, failed: Set<str> }
+
+fn State.story_marks(s: State, mode: str) -> StoryMarks {
+    let done: Set<str> = Set.new()
+    let failed: Set<str> = Set.new()
+    for id in s.story.lookup(mode) ?? [] { done.insert(id.clone()) }
+    for id in s.story_failed.lookup(mode) ?? [] { failed.insert(id.clone()) }
+    StoryMarks { done: move done, failed: move failed }
+}
+
+/// The pair of a stage and its side.
+priv fn Chapter.side_of(c: Chapter, stage: str) -> Option<(u64, bool)> {
+    // a stage can be in two pairs: the last one counts, as in the page
+    let found: Option<(u64, bool)> = .None
+    for i in 0..c.pairs.len() {
+        if c.pairs[i].0 == stage { found = .Some((i, false)) }
+        if c.pairs[i].1 == stage { found = .Some((i, true)) }
+    }
+    found
+}
+
+/// `find` is in small letters. `hide`: without the steps that are done, failed or blocked.
+pub fn chapter_view(c: Chapter, m: StoryMarks, find: str, hide: bool) -> ChapterView {
+    // the sides with a done step, and the endings
+    let started: Set<str> = Set.new()
+    let any_ending = false
+    for s in c.steps {
+        if !m.done.contains(s.id) { continue }
+        if c.side_of(s.stage) is .Some(p) { started.insert("p${p.0}${p.1}") }
+        if !s.ending.is_empty() {
+            started.insert("e${s.ending}")
+            any_ending = true
+        }
+    }
+    let rows: Vec<StoryRow> = []
+    let ids: Set<str> = Set.new()
+    let v = ChapterView { done: 0, all: 0, rows: [], hit: find.is_empty() }
+    for s in c.steps {
+        ids.insert(s.id.clone())
+        let failed = !s.tutorial && m.failed.contains(s.id)
+        let done = !failed && (s.tutorial || m.done.contains(s.id))
+        let blocked = !s.ending.is_empty() && any_ending && !started.contains("e${s.ending}")
+        let tags: Vec<(str, TagKind)> = []
+        if s.optional { tags.push(("Optional", .Plain)) }
+        if c.side_of(s.stage) is .Some(p) {
+            if !started.contains("p${p.0}${p.1}") && started.contains("p${p.0}${!p.1}") { blocked = true }
+            tags.push(("Choice${if c.pairs.len() > 1 { " ${p.0 + 1}" } else { "" }}: path ${if p.1 { "B" } else { "A" }}", .Path))
+        }
+        if !s.ending.is_empty() {
+            let name = "Ending"
+            for e in c.endings { if e.0 == s.ending && !e.1.is_empty() { name = e.1.clone() } }
+            tags.push((move name, .Path))
+        }
+        if s.tutorial { tags.push(("Done in the tutorial", .Plain)) }
+        if failed { tags.push(("Failed", .Failed)) }
+        if blocked { tags.push(("Other path taken", .Plain)) }
+        if !s.optional && !blocked && !failed {
+            v.all += 1
+            if done { v.done += 1 }
+        }
+        if std.text.ascii_lower_str(s.text).contains(find) { v.hit = true }
+        let opens = if s.opens.len() == 0 { "" } else { "Opens ${joined_with(s.opens, ", ")}" }
+        rows.push(StoryRow { kind: .Step, id: s.id.clone(), text: s.text.clone(), tags: move tags, opens: move opens, wiki: s.wiki.clone(), done, failed, blocked, fixed: s.tutorial })
+    }
+    // a step with a parent goes under its parent
+    for i in 0..rows.len() {
+        if ids.contains(c.steps[i].parent) { continue }
+        if shown(rows[i], find, hide) { v.rows.push(rows[i].clone()) }
+        for k in 0..rows.len() {
+            if c.steps[k].parent != rows[i].id || !shown(rows[k], find, hide) { continue }
+            let kid = rows[k].clone()
+            kid.kind = .Kid
+            v.rows.push(move kid)
+        }
+    }
+    move v
+}
+
+priv fn shown(r: StoryRow, find: str, hide: bool) -> bool {
+    (find.is_empty() || std.text.ascii_lower_str(r.text).contains(find)) && !(hide && (r.done || r.failed || r.blocked))
+}
+
+/// A chapter by one of its ending routes. The case choice (keep it: A, hand it over: B) decides
+/// which "if" steps apply.
+pub fn route_view(c: Chapter, b: RouteBook, r: Route, m: StoryMarks, find: str, hide: bool) -> ChapterView {
+    let choice = ""
+    for t in b.steps(r) { if choice.is_empty() && !t.choice.is_empty() && m.done.contains(t.mark) { choice = t.choice.clone() } }
+    let v = ChapterView { done: 0, all: 0, rows: [], hit: true }
+    let chosen = false
+    for k in r.sections { for sec in b.sections {
+        if sec.id != k { continue }
+        let rows: Vec<StoryRow> = []
+        for t in sec.steps {
+            if t.mark.is_empty() {
+                if find.is_empty() && !hide { rows.push(StoryRow { kind: .Note, id: "", text: t.text.clone() }) }
+                continue
+            }
+            let failed = m.failed.contains(t.mark)
+            let done = !failed && m.done.contains(t.mark)
+            let blocked = !choice.is_empty() && (!t.choice.is_empty() && t.choice != choice || !t.when.is_empty() && t.when != choice)
+            // the main steps count, the chosen side of the case choice as one step, and the "if" steps of that side
+            if !t.choice.is_empty() { chosen = chosen || done }
+            else if !t.optional && !failed && !blocked && (t.only_if.is_empty() || !t.when.is_empty() && t.when == choice) {
+                v.all += 1
+                if done { v.done += 1 }
+            }
+            let tags: Vec<(str, TagKind)> = []
+            if t.optional { tags.push(("Optional", .Plain)) }
+            if !t.choice.is_empty() { tags.push((if t.choice == "A" { "Choice: keep the case" } else { "Choice: hand it over" }, .Path)) }
+            if failed { tags.push(("Failed", .Failed)) }
+            if blocked { tags.push(("Other path taken", .Plain)) }
+            if !t.only_if.is_empty() { tags.push(("If: ${t.only_if}", .Path)) }
+            if t.mandatory { tags.push(("Mandatory", .Must)) }
+            if !t.award.is_empty() { tags.push(("Achievement: ${t.award}", .Award)) }
+            let wiki = b.url.clone()
+            for s in c.steps { if s.id == t.mark && !s.wiki.is_empty() { wiki = s.wiki.clone() } }
+            let row = StoryRow { kind: .Step, id: t.mark.clone(), text: t.text.clone(), tags: move tags, wiki: move wiki, done, failed, blocked }
+            if shown(row, find, hide) { rows.push(move row) }
+        }
+        if rows.len() == 0 { continue }
+        v.rows.push(StoryRow { kind: .Heading, id: "", text: sec.title.clone() })
+        for one in move rows { v.rows.push(one.clone()) }
+    } }
+    if r.sections.len() > 0 {
+        v.all += 1
+        if chosen { v.done += 1 }
+    }
+    move v
+}
+
+// ---------------------------------------------------------------- the state of the tab
+
+pub struct Tale {
+    book: Option<StoryBook> = .None
+    routes: Option<RouteBook> = .None
+    asked: str = ""
+    problem: str = ""
+    find: ui.TextField = ui.TextField {}
+    hide: bool = false
+    /// The chapter that you selected, and the ending route ("" for all steps).
+    chapter: str = ""
+    route: str = ""
+    /// One view for each chapter.
+    views: Vec<ChapterView> = []
+    /// The chapter that shows.
+    at: u64 = 0
+}
+
+/// The route that shows for the chapter at `i`.
+fn Tale.open_route(t: Tale, i: u64) -> Option<u64> {
+    if t.routes is .Some(r) {
+        if t.book is .Some(b) { if i >= b.chapters.len() || b.chapters[i].id != r.chapter { return .None } }
+        for k in 0..r.routes.len() { if r.routes[k].id == t.route { return .Some(k) } }
+    }
+    .None
+}
+
+/// Makes the views again.
+pub fn Tale.sift(mut t: Tale, s: State) {
+    let views: Vec<ChapterView> = []
+    let at: u64 = 0
+    if t.book is .Some(b) {
+        let m = s.story_marks(b.mode)
+        let find = std.text.ascii_lower_str(t.find.value.trim())
+        for i in 0..b.chapters.len() {
+            views.push(chapter_view(b.chapters[i], m, find, t.hide))
+            if b.chapters[i].id == t.chapter { at = i }
+        }
+        // a search moves to the first chapter with a match
+        if at < views.len() && !views[at].hit {
+            for i in 0..views.len() { if views[i].hit {
+                at = i
+                break
+            } }
+        }
+        if t.open_route(at) is .Some(k) { if t.routes is .Some(r) {
+            let hit = views[at].hit
+            views[at] = route_view(b.chapters[at], r, r.routes[k], m, find, t.hide)
+            views[at].hit = hit
+        } }
+    }
+    t.views = move views
+    t.at = at
+}
+
+/// Marks story steps in the list at once. The window loop writes the file.
+fn App.mark_story(mut a: App, move done: Vec<str>, move undone: Vec<str>, move failed: Vec<str>, move unfailed: Vec<str>) {
+    if done.len() + undone.len() + failed.len() + unfailed.len() == 0 { return }
+    let mode = a.desk.mode.clone()
+    a.desk.change(.Story { mode: move mode, done: move done, undone: move undone, failed: move failed, unfailed: move unfailed })
+}
+
+/// The ✓ button of a step.
+fn App.flip_done(mut a: App, id: str) {
+    let one: Vec<str> = [id.clone()]
+    if has(a.desk.state.story.lookup(a.desk.mode) ?? [], id) { a.mark_story([], move one, [], []) } else { a.mark_story(move one, [], [], []) }
+}
+
+/// The ✕ button of a step.
+fn App.flip_failed(mut a: App, id: str) {
+    let one: Vec<str> = [id.clone()]
+    if has(a.desk.state.story_failed.lookup(a.desk.mode) ?? [], id) { a.mark_story([], [], [], move one) } else { a.mark_story([], [], move one, []) }
+}
+
+/// "Mark all done" and "Clear all marks" of the chapter that shows. With an ending route they are
+/// for the steps of the route. Steps of a choice are not marked: you do only one side.
+fn App.mark_all(mut a: App, on: bool) {
+    let m = a.desk.state.story_marks(a.desk.mode)
+    let main: Vec<str> = []
+    let every: Vec<str> = []
+    let t = a.tale
+    if t.book is .Some(b) {
+        if t.at >= b.chapters.len() { return }
+        let route: Option<u64> = t.open_route(t.at)
+        if route is .Some(k) {
+            if t.routes is .Some(r) { for s in r.steps(r.routes[k]) {
+                every.push(s.mark.clone())
+                if !s.optional && s.only_if.is_empty() && s.choice.is_empty() { main.push(s.mark.clone()) }
+            } }
+        } else {
+            for s in b.chapters[t.at].steps {
+                every.push(s.id.clone())
+                if !s.optional && !s.tutorial && s.ending.is_empty() && b.chapters[t.at].side_of(s.stage) is .None { main.push(s.id.clone()) }
+            }
+        }
+    }
+    let done: Vec<str> = []
+    let undone: Vec<str> = []
+    let unfailed: Vec<str> = []
+    if on { for id in main { if !m.failed.contains(id) && !m.done.contains(id) { done.push(id.clone()) } } }
+    else { for id in every {
+        if m.done.contains(id) { undone.push(id.clone()) }
+        if m.failed.contains(id) { unfailed.push(id.clone()) }
+    } }
+    a.mark_story(move done, move undone, [], move unfailed)
+}
+
+/// Loads the chapters when the Story tab needs them. `again`: from the network.
+fn App.ask_story(mut a: App, again: bool) {
+    let mode = a.desk.mode.clone()
+    let have = false
+    if a.tale.book is .Some(b) { have = b.mode == mode }
+    if have && !again || a.tale.asked == mode { return }
+    a.tale.asked = mode.clone()
+    a.tale.problem = ""
+    a.ask(Job { url: "", want: .Story { mode: move mode, again } })
+}
+
+fn App.hear_story(mut a: App, mode: str, book: Option<StoryBook>, why: str) {
+    if a.tale.asked == mode { a.tale.asked = "" }
+    if mode != a.desk.mode {
+        if a.tab is .Story { a.ask_story(false) }
+        return
+    }
+    if book is .Some(b) {
+        for c in b.chapters { a.ask_icon(story_icon(c.id)) }
+        a.tale.book = .Some(b.clone())
+        a.tale.problem = ""
+        a.tale.sift(a.desk.state)
+    } else { a.tale.problem = why.clone() }
+}
+
+fn story_icon(chapter: str) -> str { "https://tarkovtracker.org/img/storyline/$chapter.webp" }

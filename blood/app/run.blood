@@ -53,9 +53,16 @@ priv fn start() -> u8
         print_crafts(std.sys.Env.arg(1) ?? "pve", dir)?
         return 0
     }
+    if std.sys.Env.arg(0) == .Some("--story") {
+        print_story(std.sys.Env.arg(1) ?? "pve", dir)?
+        return 0
+    }
     if std.sys.Env.arg(0) == .Some("--marks") {
         print_marks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
         return 0
+    }
+    if std.sys.Env.arg(0) is .Some(word) {
+        if word != "--shot" && word != "--tracker" { fail NoFile { why: "unknown option $word" } }
     }
     // The settings are those of the Python app: this program only reads them for now.
     let config = Config.new()
@@ -87,12 +94,21 @@ priv fn start() -> u8
         app.desk.notice = e.why.clone()
         State.new()
     } }
+    let routes: Option<Vec<u8>> = try { std.sys.Fs.read("story_routes.json")? }
+    if routes is .Some(text) { app.tale.routes = read_routes(text) }
     app.use_mode(config.active_mode())
     app.outbox.push(Job { url: MAPS_URL, want: .Places })
     app.waiting += 1
     for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
     app.open_map(first)
-    if shot && want == "crafts" {
+    if shot && want == "story" {
+        // the Story tab: a chapter, a text to search, and an ending route
+        app.tale.chapter = std.sys.Env.arg(3) ?? ""
+        app.tale.find.set(std.sys.Env.arg(4) ?? "")
+        app.tale.route = std.sys.Env.arg(5) ?? ""
+        app.tab = .Story
+        app.ask_story(false)
+    } else if shot && want == "crafts" {
         // the Crafts tab: an order and a text to search
         app.bench.find.set(std.sys.Env.arg(4) ?? "")
         for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDER_NAMES[i] == (std.sys.Env.arg(3) ?? "") { app.bench.order = CRAFT_ORDERS[i] } }
@@ -283,6 +299,7 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
         }
         std.sys.Stdio.eprintln("crafts ${app.bench.rows.len()}, pictures ${app.icons.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.bench.problem}")
     }
+    if app.tab is .Story { std.sys.Stdio.eprintln("chapters ${app.tale.views.len()} ${app.tale.problem}") }
     if app.tab is .Map && !app.shot_who.is_empty() {
         for i in 0..app.marks.len() { for line in app.marks[i].tip { if line.contains(app.shot_who) { app.hover = .Some(i) } } }
         if app.hover is .Some(i) {

@@ -57,6 +57,16 @@ pub enum Msg {
     FleaPrice(bool)
     TraderPrices
     Station(u64)
+    /// The Story tab.
+    FindStep(ui.FieldChange)
+    HideSteps
+    Chapter(u64)
+    Route(str)
+    StepDone(str)
+    StepFailed(str)
+    MarkAll(bool)
+    /// Opens a web page.
+    Page(str)
 }
 
 pub const SIDE: f32 = 220.0
@@ -123,6 +133,7 @@ pub struct App {
     desk: Desk
     tracker: Tracker
     bench: Bench = Bench {}
+    tale: Tale = Tale {}
     /// Small pictures by address. No image yet: it is on its way or does not exist.
     icons: Map<str, ui.ImageId>
     /// Pictures that the window must take.
@@ -152,7 +163,9 @@ pub fn App.prefs(a: App) -> Prefs {
             .Map => "map"
             .Crafts => "crafts"
             .Tasks => "tasks"
+            .Story => "story"
         }
+        chapter: a.tale.chapter.clone(), route: a.tale.route.clone(), hide_steps: a.tale.hide
         lowest: a.bench.rule.lowest, trader_prices: a.bench.rule.traders, no_station: a.bench.off.clone()
         craft_order: match a.bench.order {
             .Level => "Level"
@@ -174,9 +187,12 @@ pub fn App.restore(mut a: App, move p: Prefs) {
     a.auto_view = p.auto_view
     a.card_place = if p.cards == "down" { .Down } else if p.cards == "off" { .Off } else { .Across }
     a.trail = p.trail.clone()
-    a.tab = if p.tab == "map" { .Map } else if p.tab == "crafts" { .Crafts } else { .Tasks }
+    a.tab = if p.tab == "map" { .Map } else if p.tab == "crafts" { .Crafts } else if p.tab == "story" { .Story } else { .Tasks }
     a.bench.rule = PriceRule { lowest: p.lowest, traders: p.trader_prices }
     a.bench.off = p.no_station.clone()
+    a.tale.chapter = p.chapter.clone()
+    a.tale.route = p.route.clone()
+    a.tale.hide = p.hide_steps
     for i in 0..CRAFT_ORDERS.len() { if CRAFT_ORDER_NAMES[i] == p.craft_order { a.bench.order = CRAFT_ORDERS[i] } }
     a.desk.filter = Filter { who: p.who.clone(), hide_done: p.hide_done, only_active: p.only_active }
     for o in ORDERS { if order_name(o) == p.order { a.desk.filter.order = o } }
@@ -208,6 +224,7 @@ pub fn App.place(a: App) -> Option<view Place> {
 pub fn App.settle(mut a: App) {
     if !a.stale { return }
     a.stale = false
+    if a.tab is .Story { a.tale.sift(a.desk.state) }
     let plan = MarkPlan { map: a.at, side: if a.raid.phase is .Idle { .None } else { a.raid.side }, layers: a.layers.clone(), closed: a.closed.clone() }
     a.marks = marks_of(a.atlas[a.at], a.things, a.desk.book, a.desk.mine, plan)
     let (here, any) = cards_of(a.desk.book, a.desk.mine, a.at, a.closed)
@@ -435,6 +452,10 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.hear_crafts(mode, book, why)
             return
         }
+        .Story { mode, book, why } => {
+            a.hear_story(mode, book, why)
+            return
+        }
         .Icon { url, picture } => {
             a.new_icons.push((move url, move picture))
             return
@@ -579,6 +600,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.tab = t
             a.unsaved = true
             if t is .Crafts { a.ask_crafts(false) }
+            if t is .Story { a.ask_story(false) }
         }
         .Who(who) => {
             a.desk.filter.who = who.clone()
@@ -693,6 +715,24 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.bench.sift(a.desk.book)
             a.unsaved = true
         }
+        .FindStep(c) => { let _ = a.tale.find.apply_change(c) }
+        .HideSteps => {
+            a.tale.hide = !a.tale.hide
+            a.unsaved = true
+        }
+        .Chapter(i) => {
+            if a.tale.book is .Some(b) { if i < b.chapters.len() { a.tale.chapter = b.chapters[i].id.clone() } }
+            a.tale.find.set("")
+            a.unsaved = true
+        }
+        .Route(id) => {
+            a.tale.route = id.clone()
+            a.unsaved = true
+        }
+        .StepDone(id) => a.flip_done(id)
+        .StepFailed(id) => a.flip_failed(id)
+        .MarkAll(done) => a.mark_all(done)
+        .Page(url) => a.desk.page = url.clone()
         .ReadProgress => if a.now - a.tracker.read_at >= 5.0 { a.tracker.read_at = -1000.0 }
     }
     move cmds

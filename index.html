@@ -121,7 +121,6 @@
   .step.elsewhere { color:var(--muted); }
   .qhead { display:flex; align-items:baseline; }   /* one line: a long task name loses its middle (fitNames) */
   .qhead .qname { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .qx { padding:0 6px; line-height:18px; border-radius:4px; color:var(--muted); }
   .q-tip { background:#1d2227; color:var(--text); border:1px solid var(--line); white-space:normal; width:max-content; max-width:280px; font-size:13px; padding:8px 10px; }
   .q-tip.leaflet-tooltip-top:before { border-top-color:#1d2227; }
   .qcard.here { border-color:#5c5a1f; }
@@ -129,7 +128,6 @@
   .qcard .qname:hover { color:var(--accent); }
   .qcard.collapsed .step { display:none; }   /* a collapsed card shows only its name line */
   .qcard.collapsed .qname::before { content:"▸ "; color:var(--muted); }
-  .qcard .qmeta { color:var(--muted); font-size:12px; margin-bottom:3px; }
   .step { margin:2px 0 0; padding-left:14px; text-indent:-14px; }
   .step.done { text-decoration:line-through; color:var(--muted); }
   .step-mark { display:inline-block; width:14px; text-indent:0; }
@@ -146,17 +144,7 @@
   .section h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; font-weight:600; }
   .row { display:flex; gap:8px; align-items:center; margin:3px 0; }
   .muted { color:var(--muted); }
-  .task { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:6px 0; }
-  .task.hidden-task { opacity:.45; }
-  .task-head { display:flex; gap:6px; align-items:flex-start; }
-  .task-name { font-weight:600; cursor:pointer; flex:1; }
-  .task-name:hover { color:var(--accent); }
   .trader { color:var(--muted); font-weight:400; font-size:12px; }
-  .obj { font-size:12.5px; margin:3px 0 0 22px; cursor:default; }
-  .obj.has-pos { cursor:pointer; }
-  .obj.has-pos:hover { color:var(--accent); }
-  .obj.done { text-decoration:line-through; color:var(--muted); }
-  .obj .pin { color:var(--accent); }
   .q-icon { width:16px; height:16px; background:var(--q-task); border:2px solid #000; transform:rotate(45deg); border-radius:2px; box-shadow:0 0 0 1px var(--q-task); }
   .q-icon.tool { background:var(--q-tool); box-shadow:0 0 0 1px var(--q-tool); }
   .q-item { width:14px; height:14px; background:var(--q-item); border:2px solid #000; border-radius:50%; box-shadow:0 0 0 1px var(--q-item); }

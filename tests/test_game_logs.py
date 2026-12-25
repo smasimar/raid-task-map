@@ -136,8 +136,16 @@ class Raids(unittest.TestCase):
         state, reader = game_logs.GameState(), game_logs.EntryReader()
         run(state, reader, insurance + customs)
         self.assertEqual((state.raid["side"], state.raid["transits"]), ("pmc", 0))
+        trip = state.raid["trip"]
+        self.assertEqual(trip, state.raid["started"])
         run(state, reader, back + hop + noise + factory)
+        self.assertEqual(state.raid["trip"], trip, "a transit goes on with the same raid")
+        self.assertGreater(state.raid["started"], trip)
         self.assertEqual((state.raid["side"], state.raid["transits"], state.raid["scenePath"]), ("pmc", 1, "maps/factory_day_preset.bundle"))
+        # the next local raid is a new one, also with no raid id
+        run(state, reader, back + line("02:00:00", "scene preset path:maps/woods_preset.bundle") + line("02:00:30", "GameStarted:1 real:1"))
+        self.assertIsNone(state.raid["raidId"])
+        self.assertEqual(state.raid["trip"], state.raid["started"])
         # without the hop line, the side comes from the first map of the same raid id
         state, reader = game_logs.GameState(), game_logs.EntryReader()
         run(state, reader, insurance + customs + back + noise + factory)
@@ -170,14 +178,18 @@ class Raids(unittest.TestCase):
         state, reader = game_logs.GameState(), game_logs.EntryReader()
         run(state, reader, insurance + gz)
         self.assertEqual(state.raid["side"], "pmc")
-        run(state, reader, back + reconnect + streets + late)
+        trip = state.raid["trip"]
+        run(state, reader, back + reconnect + streets)
+        self.assertEqual(state.raid["trip"], trip)
+        run(state, reader, late)
+        self.assertEqual(state.raid["trip"], trip)
         self.assertEqual((state.raid["side"], state.raid["transits"], state.raid["scenePath"]), ("pmc", 1, "maps/city_preset.bundle"))
         # without the reconnect line, the late [Transit] line puts the side right
         state, reader = game_logs.GameState(), game_logs.EntryReader()
         run(state, reader, insurance + gz + back + streets)
         self.assertEqual(state.raid["side"], "scav")
         run(state, reader, late)
-        self.assertEqual((state.raid["side"], state.raid["transits"]), ("pmc", 1))
+        self.assertEqual((state.raid["side"], state.raid["transits"], state.raid["trip"]), ("pmc", 1, trip))
         # a Scav raid that transits to an online map stays a Scav raid
         state, reader = game_logs.GameState(), game_logs.EntryReader()
         run(state, reader, self.BACKEND.format("23:57:50", "/client/raid/configuration").encode() + gz + back + reconnect + streets + late)
@@ -224,7 +236,7 @@ class Raids(unittest.TestCase):
         run(state, game_logs.EntryReader(), line("10:00:00", "scene preset path:maps/woods_preset.bundle") + line("10:00:20", status) + line("10:01:00", "GameStarted:1 real:1"))
         first = state.raid["started"]
         run(state, game_logs.EntryReader(), line("10:10:00", "scene preset path:maps/woods_preset.bundle") + line("10:10:20", status) + line("10:11:00", "GameStarted:1 real:1"))
-        self.assertEqual(state.raid["started"], first)
+        self.assertEqual((state.raid["started"], state.raid["trip"]), (first, first))
 
     def test_stale_raid_expires(self):
         state = game_logs.GameState()

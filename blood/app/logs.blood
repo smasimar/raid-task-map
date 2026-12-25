@@ -1,0 +1,552 @@
+/// Reads the log files of the game and follows its state: game mode, raid loading, starting, in
+/// progress or ended, and task messages. It only reads files; it does not touch the game.
+///
+/// The log patterns and the raid state logic are ported from TarkovMonitor
+/// (https://github.com/the-hideout/TarkovMonitor, GameWatcher.cs), which is licensed under
+/// GPL-3.0. Copyright (c) the TarkovMonitor contributors.
+///
+/// All times here are seconds on the local clock of the PC, as in the logs. `local_now` gives the
+/// present time on the same clock.
+namespace raidmap
+
+/// The insurance screen, which only a PMC gets before a raid.
+pub const INSURANCE: str = "/client/insurance/items/list/cost"
+/// A PMC raid has a countdown between GameStarting and GameStarted; a Scav raid has none.
+priv const PMC_COUNTDOWN: f64 = 3.0
+/// A raid left open by a game crash is not kept for ever.
+pub const MAX_RAID: f64 = 5400.0
+priv const MAX_LOADING: f64 = 900.0
+
+pub fn local_now() -> f64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let offset = std.sys.Clock.zone_offset(t) catch { _ => 0 }
+    t.ns.to_f64() / 1_000_000_000.0 + offset.to_f64()
+}
+
+// ---------------------------------------------------------------- entries
+
+/// One dated line. A notification has a JSON block on the next lines: `body`.
+@derive(Eq, Show)
+pub struct Entry { time: f64, text: str, body: str }
+
+/// Turns log bytes into entries. Data can arrive cut at any byte, so an entry comes out only when
+/// it is complete.
+pub struct EntryReader {
+    /// The bytes after the last full line.
+    priv rest: std.bytes.Bytes
+    priv open: Option<Entry> = .None
+}
+
+pub fn EntryReader.new() -> EntryReader { EntryReader { rest: std.bytes.Bytes.with_capacity(256) } }
+
+priv fn digits(line: [u8], at: u64, n: u64) -> Option<u64> {
+    if at + n > line.len() { return .None }
+    let v: u64 = 0
+    for i in at..at + n {
+        if line[i] < '0' || line[i] > '9' { return .None }
+        v = v * 10 + (line[i] - '0').to_u64()
+    }
+    .Some(v)
+}
+
+/// "2026-11-14 20:15:47" in seconds, or 0 for a date that does not exist.
+pub fn clock_seconds(line: [u8]) -> Option<f64> {
+    if line.len() < 19 || line[4] != '-' || line[7] != '-' || line[10] != ' ' || line[13] != ':' || line[16] != ':' { return .None }
+    let .Some(year) = digits(line, 0, 4) else { return .None }
+    let .Some(month) = digits(line, 5, 2) else { return .None }
+    let .Some(day) = digits(line, 8, 2) else { return .None }
+    let .Some(h) = digits(line, 11, 2) else { return .None }
+    let .Some(m) = digits(line, 14, 2) else { return .None }
+    let .Some(s) = digits(line, 17, 2) else { return .None }
+    let text = std.text.from_utf8_lossy(line[0..10])
+    let date = std.time.parse_date(text) catch { _ => return .Some(0.0) }
+    let _ = (year, month, day)
+    .Some((std.time.days_from_civil(date) * 86400).to_f64() + (h * 3600 + m * 60 + s).to_f64())
+}
+
+/// The time of a dated line and where its text starts. A time zone after the time is optional:
+/// "2026-11-14 20:15:47.776|…" or "2026-11-14 20:15:47.776 +01:00|…".
+priv fn line_head(line: [u8]) -> Option<(f64, u64)> {
+    if line.len() < 24 || line[19] != '.' { return .None }
+    let .Some(time) = clock_seconds(line) else { return .None }
+    let .Some(ms) = digits(line, 20, 3) else { return .None }
+    let at: u64 = 23
+    if line.len() > 30 && line[23] == ' ' && (line[24] == '+' || line[24] == '-') && line[27] == ':' { at = 30 }
+    if line[at] != '|' { return .None }
+    .Some((if time == 0.0 { 0.0 } else { time + ms.to_f64() / 1000.0 }, at + 1))
+}
+
+priv fn EntryReader.close(mut r: EntryReader, mut out: Vec<Entry>) {
+    let open: Option<Entry> = .None
+    std.mem.swap(mut open, mut r.open)
+    if move open is .Some(e) { out.push(move e) }
+}
+
+pub fn EntryReader.feed(mut r: EntryReader, data: [u8]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let cut = data.len()
+    while cut > 0 && data[cut - 1] != '\n' { cut -= 1 }
+    if cut == 0 {
+        r.rest.push_bytes(data)
+        return move out
+    }
+    let whole = std.bytes.Bytes.with_capacity(0)
+    std.mem.swap(mut whole, mut r.rest)
+    whole.push_bytes(data[0..cut])
+    r.rest.push_bytes(data[cut..data.len()])
+    let all = whole.view_of()
+    let from: u64 = 0
+    let last = ""
+    for i in 0..all.len() {
+        if all[i] != '\n' { continue }
+        let end = if i > from && all[i - 1] == '\r' { i - 1 } else { i }
+        let line: [u8] = all[from..end]
+        from = i + 1
+        if line_head(line) is .Some(head) {
+            r.close(mut out)
+            r.open = .Some(Entry { time: head.0, text: std.text.from_utf8_lossy(line[head.1..line.len()]), body: "" })
+            last = ""
+        } else if line.len() > 0 {
+            let text = std.text.from_utf8_lossy(line)
+            if text.trim().is_empty() { continue }
+            last = text.clone()
+            r.add_body(text)
+        }
+    }
+    // a notification is complete when its JSON block is closed; other lines have no block
+    if r.is_complete() { r.close(mut out) }
+    move out
+}
+
+priv fn EntryReader.add_body(mut r: EntryReader, line: str) {
+    let open: Option<Entry> = .None
+    std.mem.swap(mut open, mut r.open)
+    if move open is .Some(e) {
+        let next = move e
+        if !next.body.is_empty() { next.body.push("\n") }
+        next.body.push(line)
+        r.open = .Some(move next)
+    }
+}
+
+priv fn EntryReader.is_complete(r: EntryReader) -> bool {
+    match r.open {
+        .None => false
+        .Some(e) => !e.text.contains("Got notification") || e.body == "}" || e.body.ends_with("\n}")
+    }
+}
+
+// ---------------------------------------------------------------- state of the game
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// Not in a raid.
+    Idle
+    /// The map loads, or the game looks for a match.
+    Loading
+    /// The countdown before the raid.
+    Starting
+    /// In progress since `Raid.started`.
+    Playing
+}
+
+@derive(Copy, Eq, Show)
+pub enum Side { Pmc, Scav }
+
+@derive(Eq, Show)
+pub struct Raid {
+    phase: Phase = .Idle
+    scene: str = ""
+    location: str = ""
+    online: Option<bool> = .None
+    id: str = ""
+    since: f64 = 0.0
+    started: f64 = 0.0
+    /// Not known when the logs do not tell.
+    side: Option<Side> = .None
+    transits: u64 = 0
+    /// When the first map of this raid started: a transit keeps it. 0 before the raid starts. Local
+    /// raids have no `id`, so this is what tells one raid from the next.
+    trip: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TaskStatus { Started, Failed, Finished }
+
+@derive(Eq, Show)
+pub struct TaskNote { status: TaskStatus, id: str, time: f64, mode: str }
+
+/// What one entry did.
+@derive(Eq, Show)
+pub struct Change {
+    /// The mode or the raid is different.
+    game: bool = false
+    task: Option<TaskNote> = .None
+}
+
+pub struct GameState {
+    /// "pve", "regular", "pvp-season", or empty when it is not known.
+    mode: str = ""
+    raid: Raid = Raid {}
+    /// By raid id: the start time and the side, to keep them after a reconnect.
+    priv started_by_id: Map<str, f64>
+    priv side_by_id: Map<str, Side>
+    priv trip_by_id: Map<str, f64>
+    /// By transit raid id: the side on the first map.
+    priv side_by_transit: Map<str, Side>
+    /// The PMC profile, from the profile lines in the menus, and the profile that is in the raid.
+    priv profile: str = ""
+    priv raid_profile: str = ""
+    priv starting: f64 = 0.0
+    /// The backend log is there, so the insurance rule can be used.
+    priv backend: bool = false
+    priv insured: bool = false
+    /// Raid id and count from the [Transit] line of the raid that loads.
+    priv transit: Option<(str, u64)> = .None
+    /// The side from the "transit hop" line before a transit.
+    priv hop_side: Option<Side> = .None
+    priv last_side: Option<Side> = .None
+    priv side_before: Option<Side> = .None
+    /// `Raid.trip` of the last raid and of the one before it.
+    priv last_trip: f64 = 0.0
+    priv trip_before: f64 = 0.0
+    /// A "Transit reconnect" line came before the map that loads.
+    priv reconnect: bool = false
+    /// The same, for the raid that started.
+    priv reconnect_seen: bool = false
+}
+
+pub fn GameState.new() -> GameState {
+    GameState { started_by_id: Map.new(), side_by_id: Map.new(), trip_by_id: Map.new(), side_by_transit: Map.new() }
+}
+
+priv fn is_word(c: u8) -> bool {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+/// The letters and digits right after `key` in `text`, or an empty text.
+priv fn word_after(text: str, key: str) -> str {
+    let at = text.find(key) catch { _ => return "" }
+    let from = at + key.len()
+    let to = from
+    while to < text.len() && is_word(text.byte(to)) { to += 1 }
+    text[from..to].clone()
+}
+
+priv fn mode_of(word: str) -> str {
+    let w = std.text.ascii_lower_str(word)
+    if w == "pve" { "pve" }
+    else if w == "regular" || w == "pvp" { "regular" }
+    else if w == "pvpseason" || w == "seasonal" || w == "szn" { "pvp-season" }
+    else { "" }
+}
+
+priv fn profile_of(text: str) -> str {
+    for key in ["SelectProfile ProfileId:", "SelectedProfile ProfileId:", "PrepareSelectedProfileLocally ProfileId:"] {
+        let id = word_after(text, key)
+        if !id.is_empty() { return move id }
+    }
+    ""
+}
+
+/// The text after "Location: " up to a comma.
+priv fn location_of(text: str) -> str {
+    let at = text.find("Location: ") catch { _ => return "" }
+    let end = text.find_from(",", at) catch { _ => text.len() }
+    text[at + 10..end].trim().clone()
+}
+
+/// "[Transit] Flag:Common, RaidId:<id>, Count:<n>, …" or "[Transit] `<profile>` Count:<n>, …". The
+/// raid id stays the same through the transits, and Count is the number of transits so far.
+priv fn transit_of(text: str) -> Option<(str, u64)> {
+    let at = text.find("[Transit]") catch { _ => return .None }
+    let tail = text[at..text.len()].clone()
+    let count = std.num.parse_u64(word_after(tail, "Count:")) catch { _ => return .None }
+    let id = word_after(tail, "RaidId:")
+    if !id.is_empty() && !tail.contains("RaidId:$id, Count:") { id = "" }
+    .Some((move id, count))
+}
+
+/// The side in a "transit hop … side:Pmc" line.
+priv fn hop_of(text: str) -> Option<Side> {
+    let low = std.text.ascii_lower_str(text)
+    let at = low.find("transit hop ") catch { _ => return .None }
+    let word = word_after(low[at..low.len()].clone(), "side:")
+    if word.is_empty() { .None } else if word.starts_with("pmc") { .Some(.Pmc) } else { .Some(.Scav) }
+}
+
+/// Closes a raid that never got an end line. True if it changed.
+pub fn GameState.expire(mut g: GameState, now: f64) -> bool {
+    let playing = g.raid.phase is .Playing
+    let start = if playing { g.raid.started } else { g.raid.since }
+    if g.raid.phase is .Idle || now - start <= (if playing { MAX_RAID } else { MAX_LOADING }) { return false }
+    g.raid = Raid {}
+    true
+}
+
+/// The side of a raid that comes from a transit: the same as on the map before. No insurance screen
+/// comes before a transit, and the game selects the profile again, so the other rules would see a
+/// Scav raid.
+priv fn GameState.transit_side(g: GameState) -> Option<Side> {
+    if g.reconnect { return if g.hop_side is .Some(_) { g.hop_side } else { g.last_side } }
+    let .Some(t) = g.transit else { return .None }
+    if t.1 < 1 { return .None }
+    if g.hop_side is .Some(_) { return g.hop_side }
+    let first = g.side_by_transit.lookup(t.0)
+    if first is .Some(_) { first } else { g.last_side }
+}
+
+/// PMC or Scav.
+///
+/// 1. Before a PMC raid the game asks its server for the insurance cost; before a Scav raid it does
+///    not. This works for local and online raids.
+/// 2. Without the backend log, for an online raid: a Scav raid uses a different profile than the
+///    one in the menus; or, if the profiles are not known, only a PMC raid has a countdown.
+priv fn GameState.side_now(g: GameState, started: f64) -> Option<Side> {
+    if g.backend { return .Some(if g.insured { .Pmc } else { .Scav }) }
+    if g.raid.online != .Some(true) { return .None }
+    if !g.raid_profile.is_empty() && !g.profile.is_empty() {
+        return .Some(if g.raid_profile == g.profile { .Pmc } else { .Scav })
+    }
+    let countdown = if g.starting > 0.0 { started - g.starting } else { 0.0 }
+    .Some(if countdown > PMC_COUNTDOWN { .Pmc } else { .Scav })
+}
+
+priv fn GameState.end_raid(mut g: GameState, at: f64) {
+    // the log files are read one after the other, so an end line can be older than the raid
+    if !(g.raid.phase is .Idle) && at >= g.raid.since { g.raid = Raid {} }
+}
+
+priv fn GameState.start_raid(mut g: GameState, at: f64) {
+    if g.raid.phase is .Idle { g.raid.since = at }
+    g.raid.phase = .Playing
+    let id = g.raid.id.clone()
+    g.raid.started = at
+    let side: Option<Side> = .None
+    if !id.is_empty() {
+        // a reconnect to the same raid keeps the first start time
+        g.raid.started = g.started_by_id.lookup(id) ?? at
+        g.started_by_id.insert(id.clone(), g.raid.started)
+        side = g.side_by_id.lookup(id)
+    }
+    if side is .None { side = g.transit_side() }
+    if side is .None { side = g.side_now(at) }
+    g.raid.side = side
+    g.raid.transits = 0
+    let first = ""
+    if g.transit is .Some(t) {
+        g.raid.transits = t.1
+        if t.1 == 0 { first = t.0.clone() }
+    }
+    let trip = g.raid.started
+    if (g.reconnect || g.raid.transits > 0) && g.last_trip > 0.0 { trip = g.last_trip }
+    if !id.is_empty() {
+        trip = g.trip_by_id.lookup(id) ?? trip
+        g.trip_by_id.insert(id.clone(), trip)
+    }
+    g.raid.trip = trip
+    g.trip_before = g.last_trip
+    g.last_trip = trip
+    g.side_before = g.last_side
+    if side is .Some(s) {
+        if !id.is_empty() { g.side_by_id.insert(move id, s) }
+        if !first.is_empty() { g.side_by_transit.insert(move first, s) }
+        g.last_side = side
+    }
+    g.hop_side = .None
+    g.reconnect_seen = g.reconnect
+    g.reconnect = false
+}
+
+priv fn GameState.take_transit(mut g: GameState, move id: str, count: u64) {
+    if count == 0 {
+        g.hop_side = .None   // a new raid, not a transit
+    } else if g.raid.phase is .Playing && g.raid.transits == 0 {
+        // The line came after GameStarted (transit to an online map): the raid is a transit from the
+        // raid before, so it has the side of that raid.
+        g.raid.transits = count
+        if !g.reconnect_seen && g.trip_before > 0.0 {
+            g.raid.trip = g.trip_before
+            g.last_trip = g.trip_before
+            if !g.raid.id.is_empty() { g.trip_by_id.insert(g.raid.id.clone(), g.trip_before) }
+        }
+        let side = g.hop_side
+        if side is .None { side = g.side_by_transit.lookup(id) }
+        if side is .None { side = g.side_before }
+        if side is .Some(s) {
+            g.raid.side = side
+            g.last_side = side
+            if !g.raid.id.is_empty() { g.side_by_id.insert(g.raid.id.clone(), s) }
+        }
+    }
+    g.transit = .Some((move id, count))
+}
+
+priv fn read_task(e: Entry, mode: str) -> Option<TaskNote> {
+    let root = std.json.Value.parse(e.body) catch { _ => return .None }
+    let .Some(m) = root.get_view("message") else { return .None }
+    let kind: i64 = 0
+    if m.get_view("type") is .Some(v) { kind = v.as_i64() ?? 0 }
+    let status: TaskStatus = if kind == 10 { .Started } else if kind == 11 { .Failed } else if kind == 12 { .Finished } else { return .None }
+    let id = ""
+    if m.get_view("templateId") is .Some(v) { id = v.as_str() ?? "" }
+    let end = id.find(" ") catch { _ => id.len() }
+    if end == 0 { return .None }
+    .Some(TaskNote { status, id: id[0..end].clone(), time: e.time, mode: mode.clone() })
+}
+
+/// Applies one entry.
+pub fn GameState.handle(mut g: GameState, e: Entry) -> Change {
+    let mode = g.mode.clone()
+    let raid = g.raid.clone()
+    let task: Option<TaskNote> = .None
+    let t: str = e.text
+    if t.contains("|backend|") {
+        g.backend = true
+        if t.contains("---> Request") && t.contains(INSURANCE) { g.insured = true }
+    } else if t.contains("Session mode: ") {
+        g.mode = mode_of(word_after(t, "Session mode: "))
+    } else if !profile_of(t).is_empty() {
+        g.profile = profile_of(t)
+        // The profile is selected again when the game goes back to the menus: this is the only end
+        // mark of a local (PvE) raid.
+        g.end_raid(e.time)
+    } else if t.contains("application|scene preset path:") {
+        g.raid = Raid { phase: .Loading, since: e.time }
+        g.raid_profile = ""
+        g.starting = 0.0
+        g.transit = .None
+        let name = word_after(t, "scene preset path:maps/")
+        if !name.is_empty() && t.contains("maps/$name.bundle") { g.raid.scene = "maps/$name.bundle" }
+    } else if t.contains("application|TRACE-NetworkGameCreate profileStatus") {
+        let place = location_of(t)
+        if !place.is_empty() { g.raid.location = move place }
+        g.raid.online = .Some(t.contains("RaidMode: Online"))
+        g.raid_profile = word_after(t, "Profileid: ")
+        let id = word_after(t, "shortId: ")
+        if id.len() >= 6 { g.raid.id = move id }
+        if g.raid.phase is .Idle {
+            g.raid.phase = .Loading
+            g.raid.since = e.time
+        }
+    } else if t.contains("application|GameStarting") {
+        g.starting = e.time
+        if g.raid.phase is .Idle { g.raid.since = e.time }
+        if !(g.raid.phase is .Playing) { g.raid.phase = .Starting }
+    } else if t.contains("application|GameStarted") {
+        g.start_raid(e.time)
+    } else if t.contains("application|Transit reconnect ") {
+        g.reconnect = true
+    } else if hop_of(t) is .Some(side) {
+        g.hop_side = .Some(side)
+    } else if t.contains("application|[Transit]") {
+        if transit_of(t) is .Some(found) { g.take_transit(found.0.clone(), found.1) }
+    } else if t.contains("application|Network game matching aborted") || t.contains("application|Network game matching cancelled") {
+        g.raid = Raid {}
+    } else if t.contains("Got notification | UserMatchOver") {
+        g.end_raid(e.time)
+    } else if t.contains("Got notification | ChatMessageReceived") {
+        task = read_task(e, g.mode)
+    }
+    if !(raid.phase is .Idle) && g.raid.phase is .Idle { g.insured = false }   // the next raid needs its own request
+    Change { game: g.mode != mode || g.raid != raid, task: move task }
+}
+
+// ---------------------------------------------------------------- files
+
+/// "log_2026.11.14_10-17-53_1.3.0" as numbers. The hour has one or two digits, so the names do not
+/// sort as text.
+priv fn folder_numbers(name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < name.len() {
+        if name.byte(i) < '0' || name.byte(i) > '9' {
+            i += 1
+            continue
+        }
+        let v: u64 = 0
+        while i < name.len() && name.byte(i) >= '0' && name.byte(i) <= '9' {
+            v = (v * 10 + (name.byte(i) - '0').to_u64()) % 1_000_000_000_000
+            i += 1
+        }
+        out.push(v)
+    }
+    move out
+}
+
+priv fn is_later(a: [u64], b: [u64]) -> bool {
+    for i in 0..a.len() {
+        if i >= b.len() || a[i] > b[i] { return true }
+        if a[i] < b[i] { return false }
+    }
+    false
+}
+
+/// The folder of the latest game session in `logs`, or an empty text.
+pub fn newest_session(logs: str) -> str needs { std.sys.Fs } {
+    let best = ""
+    let when: Vec<u64> = []
+    let all = std.sys.Fs.list(logs) catch { _ => return "" }
+    for one in all {
+        if !(one.kind is .Dir) || !one.name.starts_with("log_") { continue }
+        let n = folder_numbers(one.name)
+        if n.len() < 6 { continue }
+        if best.is_empty() || is_later(n, when) {
+            best = "$logs/${one.name}"
+            when = move n
+        }
+    }
+    best
+}
+
+pub const LOG_KINDS: [str; 3] = ["application", "notifications", "backend"]
+priv const READ_STEP: u64 = 4_194_304
+
+/// Reads the new bytes of the three logs of one session folder.
+pub struct LogFollower {
+    folder: str
+    priv done: Map<str, u64>
+    priv readers: Vec<EntryReader>
+}
+
+pub fn LogFollower.new(folder: str) -> LogFollower {
+    let readers: Vec<EntryReader> = []
+    for _ in 0..LOG_KINDS.len() { readers.push(EntryReader.new()) }
+    LogFollower { folder: folder.clone(), done: Map.new(), readers: move readers }
+}
+
+/// The bytes of a file from `from` on, at most `most`. The game can write to it at the same time.
+priv fn read_tail(path: str, from: u64, most: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let into = std.bytes.Bytes.with_capacity(4096)
+    let r = try { std.sys.Fs.read_at(fd, from, most, mut into)? }
+    std.sys.Fs.close_quiet(move fd)
+    let _ = r
+    move into
+}
+
+/// All complete new entries of the three logs, in time order.
+pub fn LogFollower.read(mut f: LogFollower) -> Vec<Entry> needs { std.sys.Fs } {
+    let out: Vec<Entry> = []
+    let names: Vec<str> = []
+    let all = std.sys.Fs.list(f.folder) catch { _ => return move out }
+    for one in all { if std.text.ascii_lower_str(one.name).ends_with(".log") { names.push(one.name.clone()) } }
+    names.sort()
+    for k in 0..LOG_KINDS.len() {
+        for name in names {
+            if !std.text.ascii_lower_str(name).contains(LOG_KINDS[k]) { continue }
+            let path = "${f.folder}/$name"
+            loop {
+                let from = f.done.lookup(path) ?? 0
+                let data = read_tail(path, from, READ_STEP) catch { _ => break }
+                if data.len() == 0 { break }
+                f.done.insert(path.clone(), from + data.len())
+                out.append_move(f.readers[k].feed(data.view_of()))
+                if data.len() < READ_STEP { break }
+            }
+        }
+    }
+    // entries with the same time keep the order of their file
+    out.sort_by { a, b => if a.time < b.time { Ordering.Less } else if a.time > b.time { Ordering.Greater } else { Ordering.Equal } }
+    move out
+}

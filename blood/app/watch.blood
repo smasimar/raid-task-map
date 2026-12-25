@@ -1,0 +1,45 @@
+/// Looks for new screenshots twice a second and for new log lines once a second.
+namespace raidmap
+
+pub struct WatchPlan { shots_dir: str, delete_shots: bool, logs_dir: str }
+
+/// Another program (the Python app) can look at the same screenshot before it goes.
+priv const KEEP_TURNS: u64 = 4
+
+pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let shots = ShotWatcher.new(plan.shots_dir)
+    let state = GameState.new()
+    let logs = LogFollower.new("")
+    let old: Vec<(str, u64)> = []
+    let turn: u64 = 0
+    loop {
+        for name in shots.look() {
+            if read_shot(name) is .Some(at) {
+                let _ = done.send(.Shot { at })
+                if plan.delete_shots { old.push((name.clone(), turn + KEEP_TURNS)) }
+            }
+        }
+        while old.len() > 0 && old[0].1 <= turn {
+            let path = "${plan.shots_dir}/${old[0].0}"
+            std.sys.Fs.remove(path) catch { _ => () }
+            let _ = old.try_remove(0)
+        }
+        if turn % 2 == 0 && !plan.logs_dir.is_empty() { follow(plan.logs_dir, mut logs, mut state, done) }
+        turn += 1
+        std.tasks.sleep(std.time.millis(500)) catch { _ => return }
+    }
+}
+
+priv fn follow(dir: str, mut logs: LogFollower, mut state: GameState, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock } {
+    let session = newest_session(dir)
+    let first = session != logs.folder
+    if first {
+        logs = LogFollower.new(session)
+        state = GameState.new()
+    }
+    if session.is_empty() { return }
+    let changed = first
+    for e in logs.read() { if state.handle(e).game { changed = true } }
+    if state.expire(local_now()) { changed = true }
+    if changed { let _ = done.send(.Game { mode: state.mode.clone(), raid: state.raid.clone() }) }
+}

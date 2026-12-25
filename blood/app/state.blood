@@ -7,6 +7,7 @@ pub enum Msg {
     Floor(Option<u64>)
     Picture(bool)
     Extracts
+    Trail
 }
 
 pub const SIDE: f32 = 220.0
@@ -34,6 +35,19 @@ pub struct App {
     /// The picture is older than the state.
     dirty: bool = true
     problem: str = ""
+    /// The last screenshot and the map that was open.
+    you: Option<(Spot, u64)> = .None
+    trail: Trail = Trail.new()
+    show_trail: bool = true
+    places: Vec<Place> = []
+    mode: str = ""
+    raid: Raid = Raid {}
+    /// The map that this raid opened. A raid opens each map once, so you can look at another one.
+    raid_map: Option<u64> = .None
+    /// The time on the local clock, in seconds.
+    now: f64 = 0.0
+    /// `view.json` is older than the state.
+    unsaved: bool = false
 }
 
 pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
@@ -42,6 +56,57 @@ pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
         atlas: move atlas, cam
         base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
     }
+}
+
+/// The state for `view.json`.
+pub fn App.prefs(a: App) -> Prefs {
+    Prefs { map: a.atlas[a.at].key.clone(), photo: a.photo, extracts: a.show_extracts, show_trail: a.show_trail, trail: a.trail.clone() }
+}
+
+pub fn App.restore(mut a: App, move p: Prefs) {
+    a.photo = p.photo
+    a.show_extracts = p.extracts
+    a.show_trail = p.show_trail
+    a.trail = p.trail.clone()
+}
+
+/// A new screenshot. Its name has no map, so it is placed on the map that is open.
+priv fn App.place_you(mut a: App, at: Spot) {
+    a.you = .Some((at, a.at))
+    let key = a.base_key()
+    let _ = a.trail.enter(a.raid.trip)
+    let _ = a.trail.add(at, key)
+    a.unsaved = true
+    a.cam.look_at(a.atlas[a.at].projection.to_flat(mapview.Pt { x: at.x, y: at.z }), a.cam.zoom)
+    a.dirty = true
+    let floor = a.atlas[a.at].floor_at(at.x, at.y, at.z)
+    if floor != a.floor { a.open_floor(floor) }
+}
+
+pub fn App.place(a: App) -> Option<view Place> {
+    match place_of(a.places, a.raid) {
+        .Some(i) => .Some(a.places[i])
+        .None => .None
+    }
+}
+
+/// Opens the map of the raid that loads.
+priv fn App.follow_raid(mut a: App) {
+    if a.raid.phase is .Idle {
+        a.raid_map = .None
+        return
+    }
+    if a.trail.enter(a.raid.trip) { a.unsaved = true }
+    let .Some(p) = place_of(a.places, a.raid) else { return }
+    let to: Option<u64> = .None
+    for i in 0..a.atlas.len() {
+        if a.atlas[i].key == a.places[p].name { to = .Some(i) }
+        for other in a.atlas[i].alt { if other == a.places[p].name { to = .Some(i) } }
+    }
+    let .Some(i) = to else { return }
+    if a.raid_map == .Some(i) { return }
+    a.raid_map = .Some(i)
+    if a.at != i { a.open_map(i) }
 }
 
 /// True when the map draws from tiles.
@@ -66,6 +131,7 @@ fn App.ask(mut a: App, move job: Job) {
 
 pub fn App.open_map(mut a: App, i: u64) {
     a.at = i
+    a.unsaved = true
     a.floor = .None
     a.picked = .None
     a.extracts = []
@@ -100,7 +166,8 @@ pub fn App.open_floor(mut a: App, floor: Option<u64>) {
 
 /// Takes one result of the loader. Results for a map or floor that is not open are dropped.
 pub fn App.take(mut a: App, move got: Loaded) {
-    if a.waiting > 0 { a.waiting -= 1 }
+    let asked = !(got is .Shot { at: _ }) && !(got is .Game { mode: _, raid: _ })
+    if asked && a.waiting > 0 { a.waiting -= 1 }
     let base = a.base_key()
     let floor = a.floor_key()
     match move got {
@@ -115,6 +182,16 @@ pub fn App.take(mut a: App, move got: Loaded) {
             else { return }
         }
         .Extracts { map, list } => { if map == base { a.extracts = move list } }
+        .Places { list } => {
+            a.places = move list
+            a.follow_raid()
+        }
+        .Shot { at } => a.place_you(at)
+        .Game { mode, raid } => {
+            a.mode = move mode
+            a.raid = move raid
+            a.follow_raid()
+        }
         .Failed { url, why } => { a.problem = "$why: $url" }
     }
     a.dirty = true
@@ -185,9 +262,17 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Floor(f) => a.open_floor(f)
         .Picture(photo) => {
             a.photo = photo
+            a.unsaved = true
             a.dirty = true
         }
-        .Extracts => a.show_extracts = !a.show_extracts
+        .Extracts => {
+            a.show_extracts = !a.show_extracts
+            a.unsaved = true
+        }
+        .Trail => {
+            a.show_trail = !a.show_trail
+            a.unsaved = true
+        }
     }
     move cmds
 }

@@ -2,7 +2,7 @@
 namespace raidmap
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), ui.WindowHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), ui.WindowHost, Win } {
         start() catch { e => {
             std.sys.Stdio.eprintln(e.why)
             1u8
@@ -11,7 +11,7 @@ pub fn main() -> u8 {
 }
 
 priv fn start() -> u8
-    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost }
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, Win }
     fails { NoFile }
 {
     let bytes = std.sys.Fs.read("maps.json") catch { _ => fail NoFile { why: "maps.json is not in this folder" } }
@@ -20,13 +20,40 @@ priv fn start() -> u8
     let dir = "$home/raid-task-map/files"
     std.sys.Fs.make_dir_all(dir) catch { _ => fail NoFile { why: "cannot make $dir" } }
 
+    if std.sys.Env.arg(0) == .Some("--raids") {
+        let n: u64 = 1
+        if std.sys.Env.arg(1) is .None {
+            let last = newest_session(find_logs())
+            std.sys.Stdio.eprintln("$last, documents in ${documents_dir()}")
+            print_raids(last)
+        }
+        while std.sys.Env.arg(n) is .Some(folder) {
+            print_raids(folder)
+            n += 1
+        }
+        return 0
+    }
+    // The settings are those of the Python app: this program only reads them for now.
+    let config = Config.new()
+    let settings: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
+    if settings is .Some(text) { config = read_config(text) catch { _ => fail NoFile { why: "config.json is not valid" } } }
+    let shots_dir = if config.shots_dir.is_empty() { "${documents_dir()}\\Escape From Tarkov\\Screenshots" } else { config.shots_dir.clone() }
+    let logs_dir = if config.logs_dir.trim().is_empty() { find_logs() } else { config.logs_dir.trim().clone() }
+    let plan = WatchPlan { shots_dir, delete_shots: config.delete_shots, logs_dir }
+    let prefs_path = "$home/raid-task-map/view.json"
+
     let shot = std.sys.Env.arg(0) == .Some("--shot")
     let mode: ui.SurfaceMode = if shot { .Headless { scale: .Retina2x } } else { .Standard { min_w_pt: 640.0, min_h_pt: 400.0 } }
     let sh = ui.Window.open(1280.0, 800.0, "Raid Task Map", .Dark, mode)
     if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
     let app = App.new(move atlas, 1280.0 - SIDE.to_f64(), 800.0)
     let first: u64 = 0
-    let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { "customs" }
+    let prefs = Prefs.new()
+    if !shot && read_json<Prefs>(prefs_path) is .Some(kept) { prefs = kept.clone() }
+    let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { prefs.map.clone() }
+    app.restore(move prefs)
+    app.outbox.push(Job { url: MAPS_URL, want: .Places })
+    app.waiting += 1
     for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
     app.open_map(first)
     if shot {
@@ -41,6 +68,14 @@ priv fn start() -> u8
             let by = std.num.parse_f64(steps) catch { _ => 0.0 }
             app.cam.zoom_by(by, mapview.Pt { x: app.cam.w * 0.5, y: app.cam.h * 0.5 })
         }
+        // Names of screenshots, to see the trail and the arrow, with the timer of a sample raid.
+        let n: u64 = 6
+        while std.sys.Env.arg(n) is .Some(name) {
+            if read_shot(name) is .Some(at) { app.take(.Shot { at }) }
+            app.now = local_now()
+            app.raid = Raid { phase: .Playing, side: .Some(.Pmc), started: app.now - 754.0 }
+            n += 1
+        }
     }
 
     let jobs = std.sync.Channel.unbounded<Job>()
@@ -49,7 +84,10 @@ priv fn start() -> u8
         let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..LOADERS { workers.push(fork { work(jobs, done, dir) }) }
         if shot { still(mut sh, mut app, jobs, done, std.sys.Env.arg(1) ?? "shot.png") }
-        else { live(mut sh, mut app, jobs, done) }
+        else {
+            workers.push(fork { watch(plan, done) })
+            live(mut sh, mut app, jobs, done, prefs_path)
+        }
         std.sync.Channel.close(jobs)
         std.tasks.scope_token().cancel()
         for one in move workers { let _ = std.tasks.Task.join(move one) }
@@ -58,6 +96,22 @@ priv fn start() -> u8
     std.sync.Channel.release(move done)
     sh.close()
     0
+}
+
+/// Prints what the logs of one game session tell: raid states and task messages.
+priv fn print_raids(folder: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let logs = LogFollower.new(folder)
+    let state = GameState.new()
+    for e in logs.read() {
+        let c = state.handle(e)
+        let at = std.f64.round(e.time * 1000.0).to_i64()
+        if c.game {
+            let r = state.raid.clone()
+            let side = if r.side is .Some(s) { std.text.show(s) } else { "-" }
+            std.sys.Stdio.eprintln("$at ${state.mode} ${std.text.show(r.phase)} $side ${r.scene} ${r.location} ${r.id} ${r.transits} ${std.f64.round(r.started * 1000.0).to_i64()}")
+        }
+        if c.task is .Some(t) { std.sys.Stdio.eprintln("$at task ${std.text.show(t.status)} ${t.id} ${t.mode}") }
+    }
 }
 
 /// Moves results in and downloads out, and redraws the picture when it is old.
@@ -79,7 +133,7 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     changed
 }
 
-priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>) needs { ui.WindowHost } {
+priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, prefs_path: str) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs } {
     let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
@@ -103,6 +157,16 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
             app.dirty = true
         }
         if turn(mut sh, mut app, mut pic, density, jobs, done) { w.invalidate() }
+        // the raid timer moves once a second
+        let now = std.f64.floor(local_now())
+        if now != app.now {
+            app.now = now
+            if !(app.raid.phase is .Idle) { w.invalidate() }
+        }
+        if app.unsaved && !app.hand.held {
+            app.unsaved = false
+            write_json(prefs_path, app.prefs()) catch { _ => app.problem = "cannot write $prefs_path" }
+        }
         let kind = w.step_host_with(app, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
     }

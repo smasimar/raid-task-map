@@ -17,7 +17,12 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(t.bg) })
     v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.scroll("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v => side(a, mut v) }
-        mapview.ui.surface(mut v, "map", a.cam, a.screen, a.hand.held, { t => Msg.Touch(t) }) { mut v => marks(a, mut v) }
+        mapview.ui.surface(mut v, "map", a.cam, a.screen, a.hand.held, { t => Msg.Touch(t) }) { mut v =>
+            walked(a, mut v)
+            marks(a, mut v)
+            you(a, mut v)
+            timer(a, mut v)
+        }
     }
 }
 
@@ -40,8 +45,56 @@ priv fn side(a: App, mut v: ui.View<Msg>) {
             ui.kit.switch(mut v, "photo", "Satellite", a.photo, .Picture(!a.photo), .Dark)
         }
         ui.kit.switch(mut v, "extracts", "Extracts", a.show_extracts, .Extracts, .Dark)
+        ui.kit.switch(mut v, "trail", "Screenshot trail", a.show_trail, .Trail, .Dark)
         if a.waiting > 0 { v.text("loading", "Loading ${a.waiting}", muted) }
         if !a.problem.is_empty() { v.text("problem", a.problem, muted) }
+    }
+}
+
+priv fn blue(alpha: f32) -> ui.Color { ui.Color.srgb(63, 169, 255, alpha) }
+
+/// The trail: a dotted line, and a dot for each screenshot. Dots on other floors are dim.
+priv fn walked(a: App, mut v: ui.View<Msg>) {
+    if !a.show_trail { return }
+    let m = a.atlas[a.at]
+    let points: Vec<mapview.Pt> = []
+    let dots: Vec<bool> = []
+    for s in a.trail.steps {
+        if s.map != m.key { continue }
+        points.push(m.projection.to_flat(mapview.Pt { x: s.x, y: s.z }))
+        dots.push(m.floor_at(s.x, s.y, s.z) == a.floor)
+    }
+    // the arrow is at the last screenshot
+    if a.you is .Some(y) && points.len() > 0 && y.1 == a.at { dots.truncate(dots.len() - 1) }
+    mapview.ui.line(mut v, "trail", a.cam, points,
+        ui.canvas.StrokeStyle { width: 2.0, ink: blue(0.6), dash_period: 7.0, dash_duty: 0.15, caps: ui.CAP_ROUND | ui.CAP_DASH })
+    for i in 0..dots.len() {
+        let alpha: f32 = if dots[i] { 0.9 } else { 0.35 }
+        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(blue(alpha)), border_w: 1.0, border: .Some(ui.Color.srgb(255, 255, 255, alpha)) })
+        mapview.ui.pin(mut v, "step$i", a.cam, points[i], -3.5, -3.5) { mut v =>
+            v.rect("d", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot })
+        }
+    }
+}
+
+priv fn you(a: App, mut v: ui.View<Msg>) {
+    let .Some(y) = a.you else { return }
+    if y.1 != a.at { return }
+    let m = a.atlas[a.at]
+    let turn = y.0.turn + m.rotation
+    if m.rotation == 90.0 || m.rotation == 270.0 { turn += 180.0 }
+    let place = m.projection.to_flat(mapview.Pt { x: y.0.x, y: y.0.z })
+    mapview.ui.arrow(mut v, "you", a.cam, place, turn, blue(1.0), ui.Color.srgb(255, 255, 255, 1.0))
+}
+
+priv fn timer(a: App, mut v: ui.View<Msg>) {
+    let (text, low) = raid_line(a.raid, a.place(), a.now)
+    if text.is_empty() { return }
+    let plate = v.style(ui.Style { bg: .Some(ui.Color.srgb(12, 14, 16, 0.88)), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let color = if low { ui.Color.srgb(255, 120, 90, 1.0) } else { ui.Color.srgb(235, 238, 240, 1.0) }
+    let ink = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })
+    v.col("timer", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.col("plate", ui.Box { w: .Hug, style: plate }) { mut v => v.text("t", text, ink) }
     }
 }
 

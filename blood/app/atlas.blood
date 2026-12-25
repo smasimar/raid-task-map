@@ -1,10 +1,15 @@
 /// The maps of the game, from `maps.json` (tarkov.dev data).
 namespace raidmap
 
-pub struct Floor { name: str, svg_layer: str, tiles: str }
+/// A height range of a floor, in all of the map or in some boxes of game coordinates (x, z).
+pub struct Part { low: f64, high: f64, boxes: Vec<(mapview.Pt, mapview.Pt)> }
+
+pub struct Floor { name: str, svg_layer: str, tiles: str, parts: Vec<Part> }
 
 pub struct MapInfo {
     key: str
+    /// Other maps of the game that use the same drawing.
+    alt: Vec<str>
     projection: mapview.Projection
     /// The flat area of the map, and of its SVG.
     area: mapview.Area
@@ -13,6 +18,8 @@ pub struct MapInfo {
     svg_layer: str
     tiles: str
     tile_size: f64
+    /// The turn of the drawing against the game directions, in degrees.
+    rotation: f64
     min_zoom: i64
     max_zoom: i64
     floors: Vec<Floor>
@@ -44,6 +51,26 @@ priv fn corners(p: mapview.Projection, c: std.json.Cursor) -> mapview.Area fails
         mapview.Pt { x: b.index(0)?.as_f64()?, y: b.index(1)?.as_f64()? })
 }
 
+priv fn point(c: std.json.Cursor) -> mapview.Pt fails { std.json.Bad } {
+    mapview.Pt { x: c.index(0)?.as_f64()?, y: c.index(1)?.as_f64()? }
+}
+
+priv fn read_parts(floor: std.json.Cursor) -> Vec<Part> fails { std.json.Bad } {
+    let out: Vec<Part> = []
+    let .Some(found) = floor.opt_field("extents")? else { return move out }
+    let all = found
+    while all.next_elem()? is .Some(e) {
+        let height = e.field("height")?
+        let boxes: Vec<(mapview.Pt, mapview.Pt)> = []
+        if e.opt_field("bounds")? is .Some(b) {
+            let list = b
+            while list.next_elem()? is .Some(one) { boxes.push((point(one.index(0)?)?, point(one.index(1)?)?)) }
+        }
+        out.push(Part { low: height.index(0)?.as_f64()?, high: height.index(1)?.as_f64()?, boxes: move boxes })
+    }
+    move out
+}
+
 pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
     let out: Vec<MapInfo> = []
     let all = std.json.Cursor.new(json)
@@ -63,8 +90,14 @@ pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
                     name: f.str_or("name", "")?
                     svg_layer: f.str_or("svgLayer", "")?
                     tiles: f.str_or("tilePath", "")?
+                    parts: read_parts(f)?
                 })
             }
+        }
+        let alt: Vec<str> = []
+        if m.opt_field("altMaps")? is .Some(found) {
+            let names = found
+            while names.next_elem()? is .Some(n) { alt.push(n.as_str()?) }
         }
         out.push(MapInfo {
             key: m.field("key")?.as_str()?
@@ -72,6 +105,8 @@ pub fn read_atlas(json: [u8]) -> Vec<MapInfo> fails { std.json.Bad } {
             svg: m.str_or("svgPath", "")?
             svg_layer: m.str_or("svgLayer", "")?
             tiles: m.str_or("tilePath", "")?
+            rotation: m.f64_or("coordinateRotation", 0.0)?
+            alt: move alt
             tile_size: m.f64_or("tileSize", 256.0)?
             min_zoom: m.i64_or("minZoom", 0)?
             max_zoom: m.i64_or("maxZoom", 6)?

@@ -2,8 +2,8 @@ namespace raidmap
 
 priv const MAPS: str = r#"[
  {"key":"streets-of-tarkov","transform":[1,0,1,0],"coordinateRotation":0,"bounds":[[0,0],[100,-100]],"svgPath":"https://x/a.svg","svgLayer":"Ground","minZoom":0,"maxZoom":6,
-  "layers":[{"name":"2nd Floor","svgLayer":"Second"}]},
- {"key":"the-lab","transform":[1,0,1,0],"bounds":[[0,0],[100,-100]],"tilePath":"https://x/{z}/{x}/{y}.png","tileSize":100,"minZoom":0,"maxZoom":4}
+  "layers":[{"name":"2nd Floor","svgLayer":"Second","extents":[{"height":[3,6],"bounds":[[[40,-40],[60,-60],"house"]]},{"height":[8,9]}]}]},
+ {"key":"the-lab","altMaps":["the-lab-dark"],"transform":[1,0,1,0],"bounds":[[0,0],[100,-100]],"tilePath":"https://x/{z}/{x}/{y}.png","tileSize":100,"minZoom":0,"maxZoom":4}
 ]"#
 
 priv fn at_start() -> App fails { std.json.Bad } {
@@ -104,4 +104,69 @@ test "a view of tiles asks for each tile once" {
 
 test "a cache name has no path parts" {
     assert cache_name("https://a.b/c?d=1") == "https___a.b_c_d_1"
+}
+
+priv const API: str = r#"{"data":{"maps":{"1":{"name":"n1","normalizedName":"streets-of-tarkov","nameId":"TarkovStreets","scenePath":"maps/city_preset.bundle","raidDuration":40},
+ "2":{"name":"n2","normalizedName":"the-lab-dark","nameId":"laboratory_dark","scenePath":"maps/dark.bundle","raidDuration":30}}}}"#
+priv const API_NAMES: str = r#"{"data":{"n1":"Streets of Tarkov","n2":"The Lab"}}"#
+
+priv fn with_places() -> App fails { std.json.Bad } {
+    let app = at_start()?
+    app.take(.Places { list: read_places(std.bytes.of_str(API), std.bytes.of_str(API_NAMES))? })
+    app
+}
+
+test "a raid opens its map once" {
+    let app = with_places()?
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Loading, scene: "maps/dark.bundle" } })
+    assert app.at == 1
+    // you look at another map during the raid
+    app.open_map(0)
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Playing, scene: "maps/dark.bundle", trip: 5.0 } })
+    assert app.at == 0
+    assert app.trail.trip == 5.0
+    // a transit loads the next map
+    app.open_map(1)
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Loading, location: "TarkovStreets" } })
+    assert app.at == 0
+}
+
+test "a raid that is known before the maps opens its map later" {
+    let app = at_start()?
+    app.take(.Game { mode: "pve", raid: Raid { phase: .Playing, scene: "maps/dark.bundle" } })
+    assert app.at == 0
+    app.take(.Places { list: read_places(std.bytes.of_str(API), std.bytes.of_str(API_NAMES))? })
+    assert app.at == 1
+}
+
+test "the raid timer" {
+    let app = with_places()?
+    app.raid = Raid { phase: .Playing, location: "TarkovStreets", side: .Some(.Pmc), started: 1000.0 }
+    let (text, low) = raid_line(app.raid, app.place(), 1083.9)
+    assert text == "Streets of Tarkov · PMC · 1:23 · 38:36 left"
+    assert !low
+    let (_, late) = raid_line(app.raid, app.place(), 1000.0 + 31.0 * 60.0)
+    assert late
+    app.raid.phase = .Loading
+    let (loading, _) = raid_line(app.raid, app.place(), 0.0)
+    assert loading == "Loading Streets of Tarkov · PMC…"
+    let (none, _) = raid_line(Raid {}, app.place(), 0.0)
+    assert none.is_empty()
+}
+
+test "a screenshot puts you on the map, on the right floor" {
+    let app = with_places()?
+    app.take(.Shot { at: Spot { x: 55.0, y: 4.0, z: -45.0, turn: 90.0 } })
+    assert app.floor == .Some(0)
+    assert app.cam.at.x == 55.0
+    app.take(.Shot { at: Spot { x: 20.0, y: 4.0, z: -45.0, turn: 90.0 } })
+    assert app.floor is .None
+    assert app.trail.steps.len() == 2
+    assert app.unsaved
+    let _ = frame(app)
+    let kept = std.json.decode<Prefs>(std.json.encode(app.prefs()))?
+    assert kept.trail == app.trail
+    assert kept.map == "streets-of-tarkov"
+    // a floor part with no boxes counts for all of the map
+    assert app.atlas[0].floor_at(1.0, 8.5, 0.0) == .Some(0)
 }

@@ -2,6 +2,10 @@ Package {
     name: "raidmap"
     version: "0.1.0"
     entry: "raidmap.main"
+    ffi: Ffi {
+        symbols: ["SHGetFolderPathW", "RegGetValueW"]
+        windows: Link { libs: ["shell32", "advapi32"] }
+    }
     deps: [
         Dep { name: "mapview", source: .Workspace }
         Dep { name: "mapview.ui", source: .Workspace }

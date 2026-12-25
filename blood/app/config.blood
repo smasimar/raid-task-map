@@ -1,0 +1,160 @@
+/// The settings and the task list, in the same `config.json` and `state.json` files as the Python
+/// app, and the view of the window in `view.json`.
+namespace raidmap
+
+pub const MODES: [str; 3] = ["regular", "pve", "pvp-season"]
+
+@derive(std.Json)
+pub struct Config {
+    /// TarkovTracker tokens, by game mode.
+    @std.Json(default: true) tokens: Map<str, str>
+    mode: str = ""
+    @std.Json(rename: "screenshotsDir") shots_dir: str = ""
+    @std.Json(rename: "deleteScreenshots") delete_shots: bool = false
+    @std.Json(rename: "logsDir") logs_dir: str = ""
+    @std.Json(rename: "autoTick") auto_tick: bool = true
+    @std.Json(rename: "writeTT") write_tracker: bool = false
+    @std.Json(rename: "autoUpdate") auto_update: bool = true
+    /// Earlier versions kept one token.
+    @std.Json(rename: "token") old_token: Option<str> = .None
+}
+
+pub fn Config.new() -> Config { Config { tokens: Map.new() } }
+
+/// The game mode that belongs to a TarkovTracker token.
+pub fn mode_of_token(token: str) -> str {
+    let t = std.text.ascii_upper_str(token)
+    if t.starts_with("PVE_") { "pve" } else if t.starts_with("SZN_") { "pvp-season" } else { "regular" }
+}
+
+pub fn read_config(json: [u8]) -> Config fails { std.json.Bad } {
+    let c = std.json.decode_bytes<Config>(json)?
+    if c.old_token is .Some(old) {
+        let mode = mode_of_token(old)
+        if !old.is_empty() && !c.tokens.contains(mode) { c.tokens.insert(move mode, old.clone()) }
+    }
+    c.old_token = .None
+    move c
+}
+
+/// The mode to show: the last one set, if it has a token; else a mode that has one.
+pub fn Config.active_mode(c: Config) -> str {
+    if c.tokens.contains(c.mode) { return c.mode.clone() }
+    for m in MODES { if c.tokens.contains(m) { return m.clone() } }
+    "regular"
+}
+
+// ---------------------------------------------------------------- task list
+
+@derive(std.Json, Eq)
+pub struct TaskList {
+    /// Task ids.
+    @std.Json(default: true) selected: Vec<str>
+    /// Names of tasks that are not in the tarkov.dev data.
+    @std.Json(default: true) custom: Vec<str>
+}
+
+@derive(std.Json)
+pub struct State {
+    @std.Json(default: true) modes: Map<str, TaskList>
+    @std.Json(default: true) migrated: Vec<str>
+    /// The time of the last task message that was applied, in UTC seconds, so that a restart does
+    /// not apply the same messages again.
+    @std.Json(rename: "logTime") log_time: f64 = 0.0
+    /// Changes that wait for TarkovTracker.
+    @std.Json(default: true) writes: Map<str, std.json.Value>
+    /// Story steps, by game mode.
+    @std.Json(default: true) story: Map<str, Vec<str>>
+    @std.Json(rename: "storyFailed", default: true) story_failed: Map<str, Vec<str>>
+}
+
+pub fn State.new() -> State {
+    State { modes: Map.new(), migrated: [], writes: Map.new(), story: Map.new(), story_failed: Map.new() }
+}
+
+pub fn State.list(s: State, mode: str) -> TaskList {
+    s.modes.lookup(mode) ?? TaskList { selected: [], custom: [] }
+}
+
+priv fn has(list: [str], x: str) -> bool {
+    for one in list { if one == x { return true } }
+    false
+}
+
+/// `items` without `gone`, and with the new ones of `add` at the end.
+priv fn changed(items: [str], add: [str], gone: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in items { if !has(gone, x) { out.push(x.clone()) } }
+    for x in add { if !has(gone, x) && !has(out, x) { out.push(x.clone()) } }
+    move out
+}
+
+/// Changes the tasks of one mode. True if the list is different.
+pub fn State.set_tasks(mut s: State, mode: str, add: [str], remove: [str]) -> bool {
+    let before = s.list(mode)
+    let next = TaskList { selected: changed(before.selected, add, remove), custom: before.custom.clone() }
+    let is_new = next != before
+    s.modes.insert(mode.clone(), move next)
+    is_new
+}
+
+/// Adds and removes task names that are not in the data. Letter case does not count.
+pub fn State.set_custom(mut s: State, mode: str, add: [str], remove: [str]) -> bool {
+    let before = s.list(mode)
+    let low: Vec<str> = []
+    for x in remove { low.push(std.text.ascii_lower_str(x)) }
+    let custom: Vec<str> = []
+    for x in before.custom { if !low.contains(std.text.ascii_lower_str(x)) { custom.push(x.clone()) } }
+    for x in add {
+        let there = false
+        for y in custom { if std.text.ascii_lower_str(y) == std.text.ascii_lower_str(x) { there = true } }
+        if !there { custom.push(x.clone()) }
+    }
+    let next = TaskList { selected: before.selected.clone(), custom: move custom }
+    let is_new = next != before
+    s.modes.insert(mode.clone(), move next)
+    is_new
+}
+
+/// A task message from the game logs: a started task goes into the list, a finished or failed one
+/// goes out. `time` is in UTC seconds.
+pub fn State.apply_note(mut s: State, n: TaskNote, time: f64, fallback: str) -> bool {
+    let mode = if n.mode.is_empty() { fallback.clone() } else { n.mode.clone() }
+    s.log_time = std.f64.max(s.log_time, time)
+    let one: Vec<str> = [n.id.clone()]
+    if n.status is .Started { s.set_tasks(mode, one, []) } else { s.set_tasks(mode, [], one) }
+}
+
+/// Marks story steps done, failed or neither. A step is done or failed, not both.
+pub fn State.tick_story(mut s: State, mode: str, done: [str], undone: [str], failed: [str], unfailed: [str]) {
+    let was: Vec<str> = s.story.lookup(mode) ?? []
+    let lost: Vec<str> = s.story_failed.lookup(mode) ?? []
+    let off = undone.to_vec()
+    off.append_move(failed.to_vec())
+    let up = unfailed.to_vec()
+    up.append_move(done.to_vec())
+    s.story.insert(mode.clone(), changed(was, done, off))
+    s.story_failed.insert(mode.clone(), changed(lost, failed, up))
+}
+
+// ---------------------------------------------------------------- window
+
+/// What the window keeps between two starts.
+@derive(std.Json)
+pub struct Prefs {
+    map: str = "customs"
+    photo: bool = false
+    extracts: bool = true
+    show_trail: bool = true
+    @std.Json(default: true) trail: Trail
+}
+
+pub fn Prefs.new() -> Prefs { Prefs { trail: Trail.new() } }
+
+pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
+    try { std.json.decode_bytes<T>(std.sys.Fs.read(path)?)? }
+}
+
+pub fn write_json<T: std.Json>(path: str, x: T) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode_pretty(x)))?
+}

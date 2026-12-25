@@ -7,6 +7,7 @@ pub enum Want {
     /// An SVG with only the groups in `show`.
     Svg { slot: str, show: Vec<str> }
     Extracts { map: str }
+    Places
 }
 
 pub struct Job { url: str, want: Want }
@@ -15,6 +16,11 @@ pub enum Loaded {
     Tile { layer: str, id: mapview.TileId, tile: mapview.Tile }
     Svg { slot: str, doc: mapview.Vector }
     Extracts { map: str, list: Vec<Extract> }
+    Places { list: Vec<Place> }
+    /// A new screenshot.
+    Shot { at: Spot }
+    /// The game state from the logs is different.
+    Game { mode: str, raid: Raid }
     Failed { url: str, why: str }
 }
 
@@ -67,6 +73,12 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs } {
             let names = fetch(NAMES_URL, dir) catch { e => return .Failed { url: NAMES_URL, why: e.why.clone() } }
             let list = read_extracts(maps, names, map) catch { _ => return .Failed { url: MAPS_URL, why: "unknown data" } }
             .Extracts { map: map.clone(), list: move list }
+        }
+        .Places => {
+            let maps = fetch(MAPS_URL, dir) catch { e => return .Failed { url: MAPS_URL, why: e.why.clone() } }
+            let names = fetch(NAMES_URL, dir) catch { e => return .Failed { url: NAMES_URL, why: e.why.clone() } }
+            let list = read_places(maps, names) catch { _ => return .Failed { url: MAPS_URL, why: "unknown data" } }
+            .Places { list: move list }
         }
     }
 }

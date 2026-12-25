@@ -1,0 +1,68 @@
+/// Screenshot names. The game writes your position and view direction into them.
+namespace raidmap
+
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    x: f64
+    /// The height.
+    y: f64
+    z: f64
+    /// The view direction in degrees.
+    turn: f64
+}
+
+priv fn number(text: str) -> Option<f64> {
+    let t = text.trim()
+    let v = std.num.parse_f64(t) catch { _ => return .None }
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+/// "2024-08-13[22-41]_351.48, 1.07, 73.79_0.0, -0.9, 0.0, 0.4_13.27 (0).png": x, height and z, then
+/// the rotation as a quaternion.
+pub fn read_shot(name: str) -> Option<Spot> {
+    if !name.ends_with(").png") { return .None }
+    let from = name.find("]") catch { _ => return .None }
+    if from != 16 || name.byte(10) != '[' { return .None }
+    let to = name.rfind(" (") catch { _ => return .None }
+    if to <= from { return .None }
+    let _ = std.num.parse_u64(name[to + 2..name.len() - 5]) catch { _ => return .None }
+    let body = name[from + 1..to].clone()
+    if body.starts_with("_") { body = name[from + 2..to].clone() }
+    let part: Vec<str> = []
+    for one in body.split(",") { for two in one.split("_") { part.push(two.clone()) } }
+    if part.len() < 7 { return .None }
+    let v: Vec<f64> = []
+    for i in 0..7u64 {
+        let .Some(n) = number(part[i]) else { return .None }
+        v.push(n)
+    }
+    let (a, b, c, w) = (v[3], v[4], v[5], v[6])
+    let turn = std.f64.atan2(2.0 * (w * b + a * c), 1.0 - 2.0 * (c * c + b * b)) * 180.0 / std.f64.PI
+    .Some(Spot { x: v[0], y: v[1], z: v[2], turn })
+}
+
+/// Finds the new screenshots in a folder.
+pub struct ShotWatcher {
+    folder: str
+    /// The files of the last look. The first look only takes note of what is there.
+    priv seen: Set<str>
+    priv started: bool = false
+}
+
+pub fn ShotWatcher.new(folder: str) -> ShotWatcher { ShotWatcher { folder: folder.clone(), seen: Set.new() } }
+
+/// The names of the screenshots that came since the last call, oldest first.
+pub fn ShotWatcher.look(mut w: ShotWatcher) -> Vec<str> needs { std.sys.Fs } {
+    let fresh: Vec<str> = []
+    let now: Set<str> = Set.new()
+    let all = std.sys.Fs.list(w.folder) catch { _ => return move fresh }
+    for one in all {
+        if !std.text.ascii_lower_str(one.name).ends_with(".png") { continue }
+        if w.started && !w.seen.contains(one.name) { fresh.push(one.name.clone()) }
+        now.insert(one.name.clone())
+    }
+    w.seen = move now
+    w.started = true
+    fresh.sort()
+    move fresh
+}

@@ -1,0 +1,323 @@
+/// The tests of `tests/test_game_logs.py`. The fixtures are lines of a real session, with the ids
+/// masked.
+namespace raidmap
+
+priv const DIR: str = "../tests/fixtures"
+
+priv fn fixture(name: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let v = std.sys.Fs.read("$DIR/$name")?
+    std.bytes.Bytes.from_vec(move v)
+}
+
+priv fn line(clock: str, text: str) -> str { "2026-11-14 $clock.000|1.3.0.2.48779|Info|application|$text\n" }
+priv fn joined(parts: [str]) -> str {
+    let out = ""
+    for one in parts { out.push(one) }
+    out
+}
+
+priv fn request(clock: str, url: str) -> str {
+    "2026-11-14 $clock.000|1.3.0.2.48779|Info|backend|---> Request HTTPS, id [12]: URL: https://gw-pve.example.com$url. \n"
+}
+
+priv fn note(clock: str, kind: u64, id: str) -> str {
+    "2026-11-14 $clock.000|1.3.0.2.48779|Info|push-notifications|Got notification | ChatMessageReceived\n{\n  \"type\": \"new_message\",\n  \"message\": {\n    \"type\": $kind,\n    \"templateId\": \"$id\"\n  }\n}\n"
+}
+
+priv fn play(mut g: GameState, text: str) -> Vec<TaskNote> {
+    let out: Vec<TaskNote> = []
+    let r = EntryReader.new()
+    for e in r.feed(std.bytes.of_str(text)) {
+        let c = g.handle(e)
+        if move c.task is .Some(t) { out.push(move t) }
+    }
+    move out
+}
+
+priv fn side_of(text: str) -> Option<Side> {
+    let g = GameState.new()
+    let _ = play(mut g, text)
+    g.raid.side
+}
+
+test "entries and their JSON" {
+    provide { std.sys.Host } {
+        let r = EntryReader.new()
+        let over: u64 = 0
+        for e in r.feed(fixture("push-notifications_000.log")?.view_of()) {
+            if !e.text.contains("UserMatchOver") { continue }
+            over += 1
+            if over == 1 {
+                let v = std.json.Cursor.new(std.bytes.of_str(e.body))
+                assert v.field("shortId")?.as_str()? == "M63BLT"
+                assert v.field("location")?.as_str()? == "Shoreline"
+            }
+        }
+        assert over == 2
+    }
+}
+
+test "data cut at any byte gives the same entries" {
+    provide { std.sys.Host } {
+        let data = fixture("push-notifications_000.log")?
+        let one = EntryReader.new()
+        let whole = one.feed(data.view_of())
+        assert whole.len() > 3
+        for size in [1u64, 7, 100, 1024] {
+            let r = EntryReader.new()
+            let got: Vec<Entry> = []
+            let at: u64 = 0
+            while at < data.len() {
+                let end = std.num.min<u64>(at + size, data.len())
+                got.append_move(r.feed(data.view_of()[at..end]))
+                at = end
+            }
+            assert got == whole
+        }
+    }
+}
+
+test "a time zone in the line is accepted" {
+    let r = EntryReader.new()
+    let got = r.feed(std.bytes.of_str("1970-01-02 00:00:01.500 +01:00|x|y\n"))
+    assert got.len() == 1
+    assert got[0].time == 86401.5
+    assert got[0].text == "x|y"
+}
+
+test "a real session has three raids" {
+    provide { std.sys.Host } {
+        let g = GameState.new()
+        let r = EntryReader.new()
+        let seen: Vec<Phase> = []
+        for e in r.feed(fixture("application_000.log")?.view_of()) {
+            if g.handle(e).game && (seen.len() == 0 || seen[seen.len() - 1] != g.raid.phase) { seen.push(g.raid.phase) }
+        }
+        assert g.mode == "pve"
+        assert seen.len() == 13
+        for i in 0..3u64 {
+            assert seen[i * 4 + 1] == .Loading
+            assert seen[i * 4 + 2] == .Starting
+            assert seen[i * 4 + 3] == .Playing
+            assert seen[i * 4 + 4] == .Idle
+        }
+    }
+}
+
+test "the details of an online raid" {
+    provide { std.sys.Host } {
+        let text = std.text.from_utf8_lossy(fixture("application_000.log")?.view_of())
+        let at = text.find_from("GameStarted", text.find("shortId: M63BLT")?)?
+        let g = GameState.new()
+        let _ = play(mut g, text[0..text.find_from("\n", at)? + 1].clone())
+        assert g.raid.phase == .Playing
+        assert g.raid.scene == "maps/shoreline_preset.bundle"
+        assert g.raid.location == "Shoreline"
+        assert g.raid.online == .Some(true)
+        assert g.raid.id == "M63BLT"
+        let start = clock_seconds(b"2026-11-14 20:15:47") ?? 0.0
+        assert g.raid.started == start + 0.776
+        assert g.raid.side == .Some(.Pmc)
+    }
+}
+
+priv fn status(profile: str, id: str) -> str {
+    line("10:00:20", "TRACE-NetworkGameCreate profileStatus: 'Profileid: $profile, Status: Busy, RaidMode: Online, Ip: 0.0.0.0, Port: 1, Location: Woods, Sid: x, GameMode: deathmatch, shortId: $id'")
+}
+
+test "a Scav raid uses a different profile" {
+    let menu = line("09:59:00", "SelectProfile ProfileId:aaaa AccountId:1")
+    let load = line("10:00:00", "scene preset path:maps/woods_preset.bundle")
+    let go = joined([line("10:01:00", "GameStarting:1 real:1"), line("10:01:12", "GameStarted:1 real:1")])
+    assert side_of(joined(["$menu", "$load", status("aaaa", "ABC123"), "$go"])) == .Some(.Pmc)
+    assert side_of(joined(["$menu", "$load", status("bbbb", "ABC124"), "$go"])) == .Some(.Scav)
+}
+
+test "the countdown gives the side when the profile is not known" {
+    let load = joined([line("10:00:00", "scene preset path:maps/woods_preset.bundle"), status("bbbb", "ABC125")])
+    let first = line("10:01:00", "GameStarting:1 real:1")
+    assert side_of(joined(["$load", "$first", line("10:01:12", "GameStarted:1 real:1")])) == .Some(.Pmc)
+    assert side_of(joined(["$load", "$first", line("10:01:00", "GameStarted:1 real:1")])) == .Some(.Scav)
+    assert side_of(joined(["$load", line("10:01:00", "GameStarted:1 real:1")])) == .Some(.Scav)
+}
+
+test "the insurance request tells PMC from Scav in a local raid" {
+    let load = line("10:00:30", "scene preset path:maps/woods_preset.bundle")
+    let go = joined([line("10:01:00", "GameStarting:1 real:1"), line("10:01:00", "GameStarted:1 real:1")])
+    let back = line("10:20:00", "PrepareSelectedProfileLocally ProfileId:aaaa AccountId:1")
+    let insurance = request("10:00:10", INSURANCE)
+    let other = request("10:00:10", "/client/raid/configuration")
+    assert side_of(joined(["$insurance", "$load", "$go"])) == .Some(.Pmc)
+    assert side_of(joined(["$other", "$load", "$go"])) == .Some(.Scav)
+    // the request of one raid does not count for the next raid
+    let again = joined([line("10:30:30", "scene preset path:maps/woods_preset.bundle"), line("10:31:00", "GameStarted:1 real:1")])
+    assert side_of(joined(["$insurance", "$load", "$go", "$back", request("10:30:00", "/client/raid/configuration"), "$again"])) == .Some(.Scav)
+    // without the backend log a local raid has no side
+    assert side_of(joined(["$load", "$go"])) is .None
+}
+
+test "a transit keeps the side" {
+    let insurance = request("00:42:57", INSURANCE)
+    let customs = joined([line("00:43:09", "scene preset path:maps/customs_preset.bundle rcid:bigmap.scenespreset.asset"), line("00:43:33", "[Transit] Flag:Common, RaidId:6b00db247b7c40f9bb0d80d6, Count:0, Locations:bigmap -> "), line("00:44:06", "GameStarting:44.51(0) real:57.73(0) diff:13.22"), line("00:44:06", "GameStarted:44.51(0) real:57.73(0) diff:13.22")])
+    let back = line("01:02:13", "PrepareSelectedProfileLocally ProfileId:aaaa AccountId:1")
+    let hop = line("01:02:14", "PVE transit hop local:True location:factory4_day side:Pmc onlineToggle:False cachedMode:Local")
+    let factory = joined([line("01:02:15", "scene preset path:maps/factory_day_preset.bundle rcid:factory_day.scenespreset.asset"), line("01:02:25", "[Transit] Flag:Common, RaidId:6b00db247b7c40f9bb0d80d6, Count:1, Locations:bigmap -> factory4_day -> "), line("01:02:46", "GameStarted:23.23(0) real:32.37(0) diff:9.13")])
+    let noise = request("01:02:20", "/client/raid/configuration")
+    let g = GameState.new()
+    let _ = play(mut g, joined(["$insurance", "$customs"]))
+    assert g.raid.side == .Some(.Pmc) && g.raid.transits == 0
+    let trip = g.raid.trip
+    assert trip == g.raid.started
+    let _ = play(mut g, joined(["$back", "$hop", "$noise", "$factory"]))
+    assert g.raid.side == .Some(.Pmc) && g.raid.transits == 1
+    assert g.raid.scene == "maps/factory_day_preset.bundle"
+    assert g.raid.trip == trip && g.raid.started > trip
+    let _ = play(mut g, joined(["$back", line("02:00:00", "scene preset path:maps/woods_preset.bundle"), line("02:00:30", "GameStarted:1 real:1")]))
+    assert g.raid.trip == g.raid.started
+    // without the hop line, the side comes from the first map of the same raid id
+    assert side_of(joined(["$insurance", "$customs", "$back", "$noise", "$factory"])) == .Some(.Pmc)
+    // a Scav raid that transits stays a Scav raid
+    assert side_of(joined([request("00:42:57", "/client/raid/configuration"), "$customs", "$back", "$noise", "$factory"])) == .Some(.Scav)
+    // a new raid (Count:0) does not take the side of the last one
+    let again = joined([line("02:00:00", "scene preset path:maps/woods_preset.bundle"), line("02:00:10", "[Transit] Flag:Common, RaidId:ffff, Count:0, Locations:woods -> "), line("02:00:30", "GameStarted:1 real:1")])
+    assert side_of(joined(["$insurance", "$customs", "$back", request("01:59:00", "/client/raid/configuration"), "$again"])) == .Some(.Scav)
+}
+
+test "a transit to an online map keeps the side" {
+    let insurance = request("22:57:50", INSURANCE)
+    let gz = joined([line("22:58:05", "scene preset path:maps/sandbox_high_preset.bundle rcid:sandbox_high.scenespreset.asset"), line("22:58:21", "[Transit] Flag:Common, RaidId:6b07680c499efc4f210ec3ff, Count:0, Locations:Sandbox_high -> "), line("22:58:47", "GameStarted:29.73(0) real:42.72(0) diff:12.99"), line("22:58:47", "GameStarting:29.73(0) real:42.72(0) diff:12.99")])
+    let back = line("22:59:15", "PrepareSelectedProfileLocally ProfileId:aaaa AccountId:1")
+    let reconnect = line("22:59:16", "Transit reconnect status:Busy raidMode:Online location:TarkovStreets settingsLocal:False")
+    let streets = joined([line("22:59:16", "scene preset path:maps/city_preset.bundle rcid:city.scenespreset.asset"), line("22:59:24", "TRACE-NetworkGameCreate profileStatus: 'Profileid: aaaa, Status: Busy, RaidMode: Online, Ip: 1.2.3.4, Port: 17004, Location: TarkovStreets, Sid: fr"), line("22:59:40", "GameStarting:33.64(0.63) real:46.61(2.99) diff:12.97"), line("22:59:52", "GameStarted:44.64(11) real:58.65(12.04) diff:14.01")])
+    let late = line("22:59:53", "[Transit] `aaaa` Count:1, EventPlayer:False")
+    let g = GameState.new()
+    let _ = play(mut g, joined(["$insurance", "$gz"]))
+    let trip = g.raid.trip
+    let _ = play(mut g, joined(["$back", "$reconnect", "$streets"]))
+    assert g.raid.trip == trip
+    let _ = play(mut g, late)
+    assert g.raid.trip == trip
+    assert g.raid.side == .Some(.Pmc) && g.raid.transits == 1
+    assert g.raid.scene == "maps/city_preset.bundle"
+    // without the reconnect line, the late [Transit] line puts the side right
+    let h = GameState.new()
+    let _ = play(mut h, joined(["$insurance", "$gz", "$back", "$streets"]))
+    assert h.raid.side == .Some(.Scav)
+    let _ = play(mut h, late)
+    assert h.raid.trip == trip
+    assert h.raid.side == .Some(.Pmc) && h.raid.transits == 1
+    assert side_of(joined([request("22:57:50", "/client/raid/configuration"), "$gz", "$back", "$reconnect", "$streets", "$late"])) == .Some(.Scav)
+}
+
+test "a match-over message ends the raid, but not a later one" {
+    provide { std.sys.Host } {
+        let notes = std.text.from_utf8_lossy(fixture("push-notifications_000.log")?.view_of())
+        let g = GameState.new()
+        let _ = play(mut g, joined([line("20:14:38", "scene preset path:maps/shoreline_preset.bundle"), line("20:15:47", "GameStarted:1 real:1")]))
+        assert g.raid.phase == .Playing
+        let _ = play(mut g, notes)
+        assert g.raid.phase == .Idle
+        let h = GameState.new()
+        let _ = play(mut h, joined([line("23:00:00", "scene preset path:maps/woods_preset.bundle"), line("23:01:00", "GameStarted:1 real:1")]))
+        let _ = play(mut h, notes)
+        assert h.raid.phase == .Playing
+    }
+}
+
+test "a cancelled search and an old raid end" {
+    let g = GameState.new()
+    let _ = play(mut g, joined([line("10:00:00", "scene preset path:maps/woods_preset.bundle"), line("10:00:30", "Network game matching cancelled")]))
+    assert g.raid.phase == .Idle
+    let _ = play(mut g, joined([line("10:00:00", "scene preset path:maps/woods_preset.bundle"), line("10:01:00", "GameStarted:1 real:1")]))
+    assert !g.expire(g.raid.started + 60.0)
+    assert g.expire(g.raid.started + MAX_RAID + 1.0)
+    assert g.raid.phase == .Idle
+}
+
+test "a reconnect keeps the start time" {
+    let load = joined([line("10:00:00", "scene preset path:maps/woods_preset.bundle"), status("0", "ABC123")])
+    let g = GameState.new()
+    let _ = play(mut g, joined(["$load", line("10:01:00", "GameStarted:1 real:1")]))
+    let first = g.raid.started
+    let _ = play(mut g, joined(["$load", line("10:11:00", "GameStarted:1 real:1")]))
+    assert g.raid.started == first
+}
+
+test "session modes" {
+    for (raw, mode) in [("Pve", "pve"), ("Regular", "regular"), ("PvpSeason", "pvp-season"), ("Other", "")] {
+        let g = GameState.new()
+        let _ = play(mut g, line("10:00:00", "Session mode: $raw"))
+        assert g.mode == mode
+    }
+}
+
+test "task messages" {
+    provide { std.sys.Host } {
+        let g = GameState.new()
+        let got = play(mut g, joined([note("10:00:00", 10, "5936d90786f7742b1420ba5b 0"), note("10:05:00", 12, "5936d90786f7742b1420ba5b 0"), note("10:06:00", 11, "59674cd986f7744ab26e32f2 0"), note("10:06:30", 2, "x 0"), line("10:07:00", "x")]))
+        assert got.len() == 3
+        assert got[0].status == .Started && got[0].id == "5936d90786f7742b1420ba5b"
+        assert got[1].status == .Finished
+        assert got[2].status == .Failed && got[2].id == "59674cd986f7744ab26e32f2"
+        // the messages of the real session are not about tasks
+        let notes = std.text.from_utf8_lossy(fixture("push-notifications_000.log")?.view_of())
+        assert play(mut g, notes).len() == 0
+        // a real task message
+        let _ = play(mut g, line("21:36:00", "Session mode: Pve"))
+        let real = play(mut g, std.text.from_utf8_lossy(fixture("task-messages.log")?.view_of()))
+        assert real.len() == 1
+        assert real[0].id == "657315ddab5a49b71f098853" && real[0].mode == "pve"
+    }
+}
+
+test "the newest session is found by time, not by text" {
+    provide { std.sys.MemFs } {
+        for d in ["log_2026.02.26_10-03-18_1.0.2.0.43037", "log_2026.02.26_9-03-18_1.0.2.0.43037", "other"] { std.sys.Fs.make_dir_all("logs/$d")? }
+        assert newest_session("logs") == "logs/log_2026.02.26_10-03-18_1.0.2.0.43037"
+        assert newest_session("missing") == ""
+    }
+}
+
+test "the follower reads only new bytes, in time order" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("s")?
+        let app = line("10:00:30", "scene preset path:maps/woods_preset.bundle")
+        std.sys.Fs.write("s/x application_000.log", std.bytes.of_str(app))?
+        std.sys.Fs.write("s/x backend_000.log", std.bytes.of_str(request("10:00:10", INSURANCE)))?
+        let f = LogFollower.new("s")
+        let first = f.read()
+        assert first.len() == 2
+        assert first[0].text.contains("backend")
+        assert f.read().len() == 0
+        std.sys.Fs.write("s/x application_000.log", std.bytes.of_str(joined(["$app", line("10:01:00", "GameStarted:1 real:1")])))?
+        let more = f.read()
+        assert more.len() == 1
+        assert more[0].text.contains("GameStarted")
+    }
+}
+
+test "screenshot names" {
+    let .Some(p) = read_shot("2024-08-13[22-41]_351.48, 1.07, 73.79_0.0, -0.9, 0.0, 0.4_13.27 (0).png") else { fail std.NotFound {} }
+    assert p.x == 351.48 && p.y == 1.07 && p.z == 73.79
+    assert std.f64.abs(p.turn + 130.73) < 0.1
+    let .Some(q) = read_shot("2024-08-13[22-41]_-351.48, -1.07, 73.79_0.00000, -0.98765, 0.0, 0.4_13.27 (12).png") else { fail std.NotFound {} }
+    assert q.x == -351.48
+    assert read_shot("2024-08-13[22-41]_351.48, 1.07, 73.79_1E-05, -0.9, 0.0, 0.4_13.27 (1).png") is .Some(_)
+    assert read_shot("holiday.png") is .None
+    assert read_shot("2024-08-13[22-41]_no position (0).png") is .None
+}
+
+test "only screenshots that come later count" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("shots")?
+        std.sys.Fs.write("shots/old.png", b"x")?
+        let w = ShotWatcher.new("shots")
+        assert w.look().len() == 0
+        std.sys.Fs.write("shots/b.png", b"x")?
+        std.sys.Fs.write("shots/a.png", b"x")?
+        std.sys.Fs.write("shots/a.txt", b"x")?
+        let got = w.look()
+        assert got.len() == 2 && got[0] == "a.png"
+        assert w.look().len() == 0
+    }
+}

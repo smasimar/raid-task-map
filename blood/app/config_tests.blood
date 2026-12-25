@@ -1,0 +1,93 @@
+/// The config and task list tests of `tests/test_server.py`.
+namespace raidmap
+
+test "the token gives the game mode" {
+    assert mode_of_token("PVE_abc") == "pve"
+    assert mode_of_token("szn_abc") == "pvp-season"
+    assert mode_of_token("PVP_abc") == "regular"
+}
+
+test "an old single token moves to its mode" {
+    let c = read_config(b"{\"token\": \"PVE_abcdefghijkl\", \"logsDir\": \"D:\\\\x\"}")?
+    assert c.tokens.lookup("pve") == .Some("PVE_abcdefghijkl")
+    assert c.logs_dir == "D:\\x"
+    assert !c.write_tracker && c.auto_update && c.auto_tick
+    assert c.active_mode() == "pve"
+    let again = read_config(std.bytes.of_str(std.json.encode_pretty(c)))?
+    assert again.tokens.len() == 1
+    assert Config.new().active_mode() == "regular"
+}
+
+test "tasks go in and out, and the file keeps them" {
+    provide { std.sys.MemFs } {
+        let s = State.new()
+        assert s.set_tasks("pve", ["a", "b", "a"], [])
+        assert s.set_custom("pve", ["New Task"], [])
+        assert !s.set_custom("pve", ["new task"], [])
+        assert s.set_tasks("pve", [], ["a"])
+        assert !s.set_tasks("pve", ["b"], [])
+        assert s.set_tasks("regular", ["z"], [])
+        write_json("state.json", s)?
+        let .Some(again) = read_json<State>("state.json") else { fail std.NotFound {} }
+        assert again.list("pve") == TaskList { selected: ["b"], custom: ["New Task"] }
+        assert again.list("regular") == TaskList { selected: ["z"], custom: [] }
+    }
+}
+
+priv fn note_of(status: TaskStatus, mode: str) -> TaskNote { TaskNote { status, id: "a", time: 0.0, mode: mode.clone() } }
+
+test "task messages change the list" {
+    let s = State.new()
+    assert s.apply_note(note_of(.Started, "pve"), 100.0, "regular")
+    assert s.list("pve").selected == ["a"]
+    assert s.apply_note(note_of(.Finished, "pve"), 200.0, "regular")
+    assert s.list("pve").selected.len() == 0
+    assert s.log_time == 200.0
+    // a log without a mode line uses the mode of the token
+    assert s.apply_note(note_of(.Started, ""), 300.0, "regular")
+    assert s.list("regular").selected == ["a"]
+}
+
+test "a story step is done or failed, not both" {
+    let s = State.new()
+    s.tick_story("pve", ["s1", "s2", "s1"], [], [], [])
+    s.tick_story("pve", ["s3"], ["s1"], [], [])
+    assert s.story.lookup("pve") == .Some(["s2", "s3"])
+    s.tick_story("pve", [], [], ["s2", "s4"], [])
+    assert s.story.lookup("pve") == .Some(["s3"])
+    assert s.story_failed.lookup("pve") == .Some(["s2", "s4"])
+    s.tick_story("pve", ["s4"], [], [], ["s2"])
+    assert s.story.lookup("pve") == .Some(["s3", "s4"])
+    assert s.story_failed.lookup("pve") == .Some([])
+}
+
+test "a state file of the Python app keeps its parts" {
+    let text = r#"{"modes":{"pve":{"selected":["a"],"custom":[]}},"migrated":["pve"],"logTime":12.5,"writes":{"pve":{"tasks":{"a":"completed"},"objectives":{},"level":{}}},"story":{"pve":["s"]},"storyFailed":{}}"#
+    let s = std.json.decode<State>(text)?
+    let back = std.json.encode(s)
+    assert back.contains("\"logTime\":12.5")
+    assert back.contains("{\"tasks\":{\"a\":\"completed\"},\"objectives\":{},\"level\":{}}")
+    assert back.contains("\"storyFailed\":{}")
+}
+
+test "the trail starts again in a new raid" {
+    let t = Trail.new()
+    let at = Spot { x: 1.0, y: 2.0, z: 3.0, turn: 0.0 }
+    assert t.add(at, "woods")
+    assert !t.add(Spot { x: 1.2, ..at }, "woods")
+    assert t.add(at, "customs")
+    // the raid can become known after the first screenshot
+    assert t.enter(1.0)
+    assert t.steps.len() == 2
+    assert !t.enter(1.0) && !t.enter(0.0)
+    assert t.enter(2.0)
+    assert t.steps.len() == 0
+    for i in 0..250u64 { let _ = t.add(Spot { x: i.to_f64(), ..at }, "woods") }
+    assert t.steps.len() == 200
+    assert t.steps[199].x == 249.0
+}
+
+test "wide text" {
+    let w: Vec<u16> = [0x41, 0x416, 0xD83D, 0xDE00, 0, 0x42]
+    assert from_wide(w) == "AЖ😀"
+}

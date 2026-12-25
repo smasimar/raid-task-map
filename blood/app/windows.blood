@@ -1,0 +1,71 @@
+/// Facts from Windows: the Documents folder, and where the game is installed.
+namespace raidmap
+
+pub extern service Win {
+    fn folder(owner: u64, id: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW";
+    fn reg_text(hive: u64, @ptr key: [u16], @ptr value: [u16], flags: u32, kind: u64, @ptr mut data: [u16], mut size: u32) -> i32 = "RegGetValueW";
+}
+
+priv const DOCUMENTS: i32 = 5
+/// HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER.
+priv const HIVES: [u64; 2] = [0xFFFF_FFFF_8000_0002, 0xFFFF_FFFF_8000_0001]
+/// Text values only, in the 64-bit view and in the 32-bit view.
+priv const VIEWS: [u32; 2] = [0x0001_0002, 0x0002_0002]
+/// The launcher and the Steam install.
+priv const KEYS: [str; 2] = [
+    "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EscapeFromTarkov",
+    "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 3932890",
+]
+
+/// `text` (ASCII) as a wide string with a zero at its end.
+priv fn wide(text: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for i in 0..text.len() { out.push(text.byte(i).to_u16()) }
+    out.push(0)
+    move out
+}
+
+/// The text up to the first zero.
+pub fn from_wide(w: [u16]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < w.len() && w[i] != 0 {
+        let c = w[i].to_u32()
+        i += 1
+        if c >= 0xD800 && c < 0xDC00 && i < w.len() && w[i] >= 0xDC00 && w[i] < 0xE000 {
+            c = 0x10000 + ((c - 0xD800) << 10) + (w[i].to_u32() - 0xDC00)
+            i += 1
+        }
+        if c < 0xD800 || c >= 0xE000 { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+/// The real Documents folder; OneDrive can move it.
+pub fn documents_dir() -> str needs { Win, std.sys.Env } {
+    let path: Vec<u16> = Vec.filled(260, 0)
+    if Win.folder(0, DOCUMENTS, 0, 0, mut path) == 0 && path[0] != 0 { return from_wide(path) }
+    let home = std.sys.Env.var("USERPROFILE") ?? "."
+    "$home\\Documents"
+}
+
+/// The Logs folder of the installed game, or an empty text.
+pub fn find_logs() -> str needs { Win, std.sys.Fs } {
+    for hive in HIVES {
+        for view_flag in VIEWS {
+            for key in KEYS {
+                let data: Vec<u16> = Vec.filled(1024, 0)
+                let size: u32 = 2046
+                if Win.reg_text(hive, wide(key), wide("InstallLocation"), view_flag, 0, mut data, mut size) != 0 { continue }
+                let root = from_wide(data).trim().clone()
+                if root.is_empty() { continue }
+                for sub in ["Logs", "build\\Logs"] {
+                    let dir = "$root\\$sub"
+                    let there: Option<Vec<std.sys.DirEntry>> = try { std.sys.Fs.list(dir)? }
+                    if there is .Some(_) { return dir }
+                }
+            }
+        }
+    }
+    ""
+}

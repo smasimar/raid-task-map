@@ -6,7 +6,11 @@ pub struct WatchPlan { shots_dir: str, delete_shots: bool, logs_dir: str, state_
 /// Another program (the Python app) can look at the same screenshot before it goes.
 priv const KEEP_TURNS: u64 = 4
 
-pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+/// Watches with the last plan that came.
+pub fn watch(first: WatchPlan, plans: std.sync.Channel<WatchPlan>, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let plan = first.clone()
+    let told: Option<WatchStats> = .None
+    let stats = WatchStats { logs_dir: plan.logs_dir.clone() }
     let shots = ShotWatcher.new(plan.shots_dir)
     let state = GameState.new()
     let logs = LogFollower.new("")
@@ -14,6 +18,13 @@ pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs
     let turn: u64 = 0
     let seen = stamp(plan.state_path)
     loop {
+        let came: Vec<WatchPlan> = []
+        plans.drain(mut came)
+        for p in came {
+            if p.shots_dir != plan.shots_dir { shots = ShotWatcher.new(p.shots_dir) }
+            old = []
+            plan = p.clone()
+        }
         for name in shots.look() {
             if read_shot(name) is .Some(at) {
                 let _ = done.send(.Shot { at })
@@ -25,7 +36,16 @@ pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs
             std.sys.Fs.remove(path) catch { _ => () }
             let _ = old.try_remove(0)
         }
-        if turn % 2 == 0 && !plan.logs_dir.is_empty() { follow(plan.logs_dir, mut logs, mut state, done) }
+        if turn % 2 == 0 && !plan.logs_dir.is_empty() { follow(plan.logs_dir, mut logs, mut state, mut stats, done) }
+        if turn % 2 == 0 {
+            if plan.logs_dir.is_empty() { stats.session = "" }
+            stats.logs_dir = plan.logs_dir.clone()
+            stats.shots_found = is_folder(plan.shots_dir)
+            if told != .Some(stats.clone()) {
+                told = .Some(stats.clone())
+                let _ = done.send(.Stats { stats: stats.clone() })
+            }
+        }
         if turn % 2 == 1 {
             let now = stamp(plan.state_path)
             if now != seen {
@@ -39,6 +59,11 @@ pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs
     }
 }
 
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let all: Option<Vec<std.sys.DirEntry>> = try { std.sys.Fs.list(path)? }
+    all is .Some(_)
+}
+
 /// The time and size of a file.
 priv fn stamp(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
     try {
@@ -47,16 +72,27 @@ priv fn stamp(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
     }
 }
 
-priv fn follow(dir: str, mut logs: LogFollower, mut state: GameState, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock } {
+priv fn follow(dir: str, mut logs: LogFollower, mut state: GameState, mut stats: WatchStats, done: std.sync.Channel<Loaded>) needs { std.sys.Fs, std.sys.Clock } {
     let session = newest_session(dir)
     let first = session != logs.folder
     if first {
         logs = LogFollower.new(session)
         state = GameState.new()
+        stats.session = session.clone()
+        stats.lines = 0
+        stats.files = 0
+        stats.seen = 0.0
     }
     if session.is_empty() { return }
     let changed = first
-    for e in logs.read() {
+    let entries = logs.read()
+    if entries.len() > 0 {
+        stats.lines += entries.len()
+        stats.files = logs.files()
+        // lines that were in the files at the start count with their own time
+        stats.seen = if first { entries[entries.len() - 1].time } else { std.f64.floor(local_now()) }
+    }
+    for e in entries {
         let c = state.handle(e)
         if c.game { changed = true }
         if c.task is .Some(n) { let _ = done.send(.Note { note: n.clone(), utc: to_utc(n.time) }) }

@@ -67,6 +67,15 @@ pub enum Msg {
     MarkAll(bool)
     /// Opens a web page.
     Page(str)
+    /// The Settings tab.
+    SetupText { which: SetupText, change: ui.FieldChange }
+    FlipSetup(SetupSwitch)
+    PickMode(u64)
+    SaveSetup
+    DropSetup
+    Reload(Reload)
+    CopyLog
+    OpenLogs
 }
 
 pub const SIDE: f32 = 220.0
@@ -134,18 +143,22 @@ pub struct App {
     tracker: Tracker
     bench: Bench = Bench {}
     tale: Tale = Tale {}
+    setup: Setup
+    status: Status = Status {}
     /// Small pictures by address. No image yet: it is on its way or does not exist.
     icons: Map<str, ui.ImageId>
     /// Pictures that the window must take.
     new_icons: Vec<(str, image.Image)> = []
     /// For `--shot`: the trader to show when the tasks are there.
     shot_who: str = ""
+    /// For `--shot`: how far to scroll.
+    shot_down: f64 = 0.0
 }
 
 pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
     let cam = mapview.Camera.fit(atlas[0].area, w, h, atlas[0].max_zoom.to_f64() + 1.0)
     App {
-        atlas: move atlas, cam, desk: Desk.new(), tracker: Tracker.new(), icons: Map.new()
+        atlas: move atlas, cam, desk: Desk.new(), tracker: Tracker.new(), setup: Setup.new(Config.new()), icons: Map.new()
         base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
     }
 }
@@ -164,6 +177,7 @@ pub fn App.prefs(a: App) -> Prefs {
             .Crafts => "crafts"
             .Tasks => "tasks"
             .Story => "story"
+            .Settings => "settings"
         }
         chapter: a.tale.chapter.clone(), route: a.tale.route.clone(), hide_steps: a.tale.hide
         lowest: a.bench.rule.lowest, trader_prices: a.bench.rule.traders, no_station: a.bench.off.clone()
@@ -187,7 +201,7 @@ pub fn App.restore(mut a: App, move p: Prefs) {
     a.auto_view = p.auto_view
     a.card_place = if p.cards == "down" { .Down } else if p.cards == "off" { .Off } else { .Across }
     a.trail = p.trail.clone()
-    a.tab = if p.tab == "map" { .Map } else if p.tab == "crafts" { .Crafts } else if p.tab == "story" { .Story } else { .Tasks }
+    a.tab = if p.tab == "map" { .Map } else if p.tab == "crafts" { .Crafts } else if p.tab == "story" { .Story } else if p.tab == "settings" { .Settings } else { .Tasks }
     a.bench.rule = PriceRule { lowest: p.lowest, traders: p.trader_prices }
     a.bench.off = p.no_station.clone()
     a.tale.chapter = p.chapter.clone()
@@ -377,6 +391,7 @@ pub fn App.take(mut a: App, move got: Loaded) {
         .Game { mode: _, raid: _ } => false
         .Note { note: _, utc: _ } => false
         .Lists { state: _ } => false
+        .Stats { stats: _ } => false
         _ => true
     }
     if asked && a.waiting > 0 { a.waiting -= 1 }
@@ -402,17 +417,31 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.places = move list
             a.follow_raid()
         }
-        .Shot { at } => a.place_you(at)
+        .Shot { at } => {
+            a.status.shot_time = a.now
+            a.note("position", "${one_digit(at.x)}, ${one_digit(at.z)} from a screenshot", false)
+            a.place_you(at)
+        }
+        .Stats { stats } => {
+            a.hear_stats(stats)
+            return
+        }
         .Game { mode, raid } => {
+            let old_mode = a.mode.clone()
             a.mode = move mode
             let was_idle = a.raid.phase is .Idle
             a.raid = move raid
+            a.note_game(old_mode)
             a.follow_phase(was_idle)
             a.follow_raid()
             a.stale = true
             // the list follows the mode of the game
             if a.mode != a.desk.mode && has(a.desk.modes, a.mode) {
                 let to = a.mode.clone()
+                a.note("logs", "the game runs in ${mode_name(to)} mode: showing that mode", false)
+                a.setup.config.mode = to.clone()
+                a.setup.mode = to.clone()
+                a.setup.unsaved = true
                 a.use_mode(to)
             }
         }
@@ -433,6 +462,13 @@ pub fn App.take(mut a: App, move got: Loaded) {
             return
         }
         .Note { note, utc } => {
+            if utc > a.desk.state.log_time {
+                a.keep(Happened { time: note.time, kind: "task", task: note.id.clone(), text: match note.status {
+                    .Started => "started"
+                    .Finished => "finished"
+                    .Failed => "failed"
+                } })
+            }
             a.send_note(note, utc)
             a.desk.hear(note, utc)
             a.stale = true
@@ -470,7 +506,10 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.stale = true
             return
         }
-        .Failed { url, why } => { a.problem = "$why: $url" }
+        .Failed { url, why } => {
+            a.problem = "$why: $url"
+            a.note("data", "$why: $url", true)
+        }
     }
     a.dirty = true
 }
@@ -600,6 +639,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.tab = t
             a.unsaved = true
             if t is .Crafts { a.ask_crafts(false) }
+            if t is .Settings && !a.setup.changed {
+                a.fill_setup()
+                a.setup.line = ""
+            }
             if t is .Story { a.ask_story(false) }
         }
         .Who(who) => {
@@ -732,6 +775,32 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .StepDone(id) => a.flip_done(id)
         .StepFailed(id) => a.flip_failed(id)
         .MarkAll(done) => a.mark_all(done)
+        .SetupText { which, change } => {
+            match which {
+                .Token => { let _ = a.setup.token.apply_change(change) }
+                .Shots => { let _ = a.setup.shots.apply_change(change) }
+                .Logs => { let _ = a.setup.logs.apply_change(change) }
+            }
+            if a.setup.token.value != "" || a.setup.shots.value != a.setup.config.shots_dir || a.setup.logs.value != a.setup.config.logs_dir { a.setup.changed = true }
+            a.setup.line = ""
+        }
+        .FlipSetup(s) => a.flip_setup(s)
+        .PickMode(i) => if i < a.desk.modes.len() {
+            a.setup.mode = a.desk.modes[i].clone()
+            a.setup.changed = true
+        }
+        .SaveSetup => a.save_setup()
+        .DropSetup => {
+            a.fill_setup()
+            a.setup.line = ""
+        }
+        .Reload(r) => match r {
+            .Prices => a.ask_crafts(true)
+            .Chapters => a.ask_story(true)
+            .No => ()
+        }
+        .CopyLog => a.setup.copy = a.log_lines()
+        .OpenLogs => a.setup.open_logs = true
         .Page(url) => a.desk.page = url.clone()
         .ReadProgress => if a.now - a.tracker.read_at >= 5.0 { a.tracker.read_at = -1000.0 }
     }

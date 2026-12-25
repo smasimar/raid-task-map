@@ -582,6 +582,9 @@ priv fn read_tail(path: str, from: u64, most: u64) -> std.bytes.Bytes needs { st
     move into
 }
 
+/// How many files gave lines.
+pub fn LogFollower.files(f: LogFollower) -> u64 { f.done.len() }
+
 /// All complete new entries of the three logs, in time order.
 pub fn LogFollower.read(mut f: LogFollower) -> Vec<Entry> needs { std.sys.Fs } {
     let out: Vec<Entry> = []

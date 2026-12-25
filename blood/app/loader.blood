@@ -49,6 +49,8 @@ pub enum Loaded {
     Crafts { mode: str, book: Option<CraftBook>, why: str }
     Story { mode: str, book: Option<StoryBook>, why: str }
     Icon { url: str, picture: image.Image }
+    /// The counters of the watcher.
+    Stats { stats: WatchStats }
     /// An icon that does not exist. The program works without it.
     Nothing
     Failed { url: str, why: str }

@@ -3,6 +3,7 @@ namespace raidmap
 
 /// The task list, in the current folder and with the format of the Python app.
 priv const STATE_PATH: str = "state.json"
+priv const CONFIG_PATH: str = "config.json"
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -64,13 +65,16 @@ priv fn start() -> u8
     if std.sys.Env.arg(0) is .Some(word) {
         if word != "--shot" && word != "--tracker" { fail NoFile { why: "unknown option $word" } }
     }
-    // The settings are those of the Python app: this program only reads them for now.
+    // The settings are those of the Python app.
     let config = Config.new()
+    let broken = false
     let settings: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
-    if settings is .Some(text) { config = read_config(text) catch { _ => fail NoFile { why: "config.json is not valid" } } }
-    let shots_dir = if config.shots_dir.is_empty() { "${documents_dir()}\\Escape From Tarkov\\Screenshots" } else { config.shots_dir.clone() }
-    let logs_dir = if config.logs_dir.trim().is_empty() { find_logs() } else { config.logs_dir.trim().clone() }
-    let plan = WatchPlan { shots_dir, delete_shots: config.delete_shots, logs_dir: logs_dir.clone(), state_path: STATE_PATH }
+    if settings is .Some(text) { config = read_config(text) catch { _ => {
+        broken = true
+        Config.new()
+    } } }
+    let plan = plan_of(config)
+    let logs_dir = plan.logs_dir.clone()
     let prefs_path = "$home/raid-task-map/view.json"
 
     let shot = std.sys.Env.arg(0) == .Some("--shot")
@@ -83,25 +87,29 @@ priv fn start() -> u8
     if !shot && read_json<Prefs>(prefs_path) is .Some(kept) { prefs = kept.clone() }
     let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { prefs.map.clone() }
     app.restore(move prefs)
-    for m in MODES { if (config.tokens.lookup(m) ?? "") != "" { app.desk.modes.push(m.clone()) } }
-    app.tracker.tokens = config.tokens.clone()
-    app.tracker.write = config.write_tracker
+    app.setup.config = move config
+    app.setup.broken = broken
+    if broken { app.desk.notice = "config.json is not valid, so the settings are the usual ones and are not saved." }
+    app.use_config()
+    app.fill_setup()
     app.tracker.url = option_after("--tracker") ?? TRACKER_URL
     app.now = std.f64.floor(local_now())
     app.desk.logs_dir = move logs_dir
-    app.desk.auto_tick = config.auto_tick
     app.desk.state = read_state(STATE_PATH) catch { e => {
         app.desk.notice = e.why.clone()
         State.new()
     } }
     let routes: Option<Vec<u8>> = try { std.sys.Fs.read("story_routes.json")? }
     if routes is .Some(text) { app.tale.routes = read_routes(text) }
-    app.use_mode(config.active_mode())
+    app.use_mode(app.setup.config.active_mode())
     app.outbox.push(Job { url: MAPS_URL, want: .Places })
     app.waiting += 1
     for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
     app.open_map(first)
-    if shot && want == "story" {
+    if shot && want == "settings" {
+        app.tab = .Settings
+        app.shot_down = std.num.parse_f64(std.sys.Env.arg(3) ?? "0") catch { _ => 0.0 }
+    } else if shot && want == "story" {
         // the Story tab: a chapter, a text to search, and an ending route
         app.tale.chapter = std.sys.Env.arg(3) ?? ""
         app.tale.find.set(std.sys.Env.arg(4) ?? "")
@@ -151,13 +159,14 @@ priv fn start() -> u8
 
     let jobs = std.sync.Channel.unbounded<Job>()
     let done = std.sync.Channel.unbounded<Loaded>()
+    let plans = std.sync.Channel.unbounded<WatchPlan>()
     scope {
         let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..LOADERS { workers.push(fork { work(jobs, done, dir) }) }
         if shot { still(mut sh, mut app, jobs, done, std.sys.Env.arg(1) ?? "shot.png") }
         else {
-            workers.push(fork { watch(plan, done) })
-            live(mut sh, mut app, jobs, done, prefs_path)
+            workers.push(fork { watch(plan, plans, done) })
+            live(mut sh, mut app, jobs, done, plans, prefs_path)
         }
         std.sync.Channel.close(jobs)
         std.tasks.scope_token().cancel()
@@ -165,8 +174,18 @@ priv fn start() -> u8
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move plans)
     sh.close()
     0
+}
+
+/// The folders to watch. An empty setting is the usual folder.
+priv fn plan_of(c: Config) -> WatchPlan needs { Win, std.sys.Fs, std.sys.Env } {
+    let shots = c.shots_dir.trim().clone()
+    if shots.is_empty() { shots = "${documents_dir()}\\Escape From Tarkov\\Screenshots" }
+    let logs = c.logs_dir.trim().clone()
+    if logs.is_empty() { logs = find_logs() }
+    WatchPlan { shots_dir: move shots, delete_shots: c.delete_shots, logs_dir: move logs, state_path: STATE_PATH }
 }
 
 /// The text after `name` on the command line.
@@ -214,7 +233,7 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     changed
 }
 
-priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, prefs_path: str) needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs } {
+priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, plans: std.sync.Channel<WatchPlan>, prefs_path: str) needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
@@ -255,6 +274,26 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
             } }
             app.desk.refresh()
             app.stale = true
+            w.invalidate()
+        }
+        if app.setup.unsaved {
+            app.setup.unsaved = false
+            if !app.setup.broken { write_json(CONFIG_PATH, app.setup.config) catch { _ => app.setup.line = "Cannot write $CONFIG_PATH." } }
+        }
+        if app.setup.moved {
+            app.setup.moved = false
+            let plan = plan_of(app.setup.config)
+            app.desk.logs_dir = plan.logs_dir.clone()
+            let _ = plans.send(move plan)
+        }
+        if !app.setup.copy.is_empty() {
+            app.setup.line = if copy_text(app.setup.copy) { "The activity lines are on the clipboard." } else { "Cannot use the clipboard." }
+            app.setup.copy = ""
+            w.invalidate()
+        }
+        if app.setup.open_logs {
+            app.setup.open_logs = false
+            if !open_folder(app.desk.logs_dir) { app.setup.line = "The Logs folder of the game was not found." }
             w.invalidate()
         }
         if !app.desk.page.is_empty() {
@@ -298,6 +337,12 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
             let _ = w.step_host_with(app, mut sh, draw)
         }
         std.sys.Stdio.eprintln("crafts ${app.bench.rows.len()}, pictures ${app.icons.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.bench.problem}")
+    }
+    if app.tab is .Settings {
+        app.hear_stats(WatchStats { session: "log_2026.12.25_9-00-00", lines: 4812, files: 3, seen: app.now - 30.0, shots_found: true, logs_dir: "C:\\Game\\Logs" })
+        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
+        let _ = w.step_host_with(app, mut sh, draw)
+        if app.shot_down > 0.0 { w.input_with(mut app, .Wheel { x: 700.0, y: 300.0, dy: app.shot_down.to_f32() }, draw, on) }
     }
     if app.tab is .Story { std.sys.Stdio.eprintln("chapters ${app.tale.views.len()} ${app.tale.problem}") }
     if app.tab is .Map && !app.shot_who.is_empty() {

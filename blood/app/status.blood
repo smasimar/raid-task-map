@@ -1,0 +1,209 @@
+/// The activity list and the state of the connections, for the Settings tab.
+namespace raidmap
+
+/// What the watcher of the game knows.
+@derive(Eq)
+pub struct WatchStats {
+    session: str = ""
+    lines: u64 = 0
+    files: u64 = 0
+    /// When the last log line came, on the local clock, or 0.
+    seen: f64 = 0.0
+    shots_found: bool = false
+    /// The folder of the game logs, or "" when the game was not found.
+    logs_dir: str = ""
+}
+
+/// One line of the activity list.
+pub struct Happened {
+    time: f64
+    kind: str
+    text: str
+    bad: bool = false
+    /// A task message: the names of tasks can come later than the message.
+    task: str = ""
+    raid: Option<Raid> = .None
+}
+
+pub struct Status {
+    stats: WatchStats = WatchStats {}
+    /// The watcher told something.
+    watched: bool = false
+    log: Vec<Happened> = []
+    shot_time: f64 = 0.0
+    /// What was in the list last, so that a change gives one line.
+    side: Option<Side> = .None
+    phase: Phase = .Idle
+    game: bool = false
+    error: str = ""
+    refused: str = ""
+}
+
+priv const LOG_LINES: u64 = 200
+
+pub fn App.note(mut a: App, kind: str, move text: str, bad: bool) {
+    a.keep(Happened { time: a.now, kind: kind.clone(), text: move text, bad })
+}
+
+fn App.keep(mut a: App, move one: Happened) {
+    if a.status.log.len() >= LOG_LINES { let _ = a.status.log.try_remove(0) }
+    a.status.log.push(move one)
+}
+
+/// The counters of the watcher. New folders give a line in the list.
+fn App.hear_stats(mut a: App, s: WatchStats) {
+    let first = !a.status.watched
+    a.status.watched = true
+    if first || s.session != a.status.stats.session {
+        if s.session.is_empty() { a.note("logs", "no game logs found", true) }
+        else { a.note("logs", "reading ${name_of_path(s.session)}", false) }
+    }
+    if first || s.shots_found != a.status.stats.shots_found {
+        if s.shots_found { a.note("screenshots", "watching the folder", false) } else { a.note("screenshots", "the folder was not found", true) }
+    }
+    a.status.stats = s.clone()
+}
+
+/// The last part of a path.
+fn name_of_path(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+/// The raid changed. `old_mode` is the game mode before it.
+fn App.note_game(mut a: App, old_mode: str) {
+    let first = !a.status.game
+    a.status.game = true
+    if first || old_mode != a.mode { a.note("logs", "game mode: ${if a.mode.is_empty() { "not known yet" } else { mode_name(a.mode) }}", false) }
+    if first || a.status.phase != a.raid.phase || a.status.side != a.raid.side {
+        let before = a.status.phase
+        a.status.phase = a.raid.phase
+        a.status.side = a.raid.side
+        let raid = a.raid.clone()
+        a.keep(Happened { time: a.now, kind: "raid", text: if before is .Idle { "not in a raid" } else { "raid ended" }, raid: .Some(move raid) })
+    }
+}
+
+/// A raid as a line, with `place` or what the game calls the map.
+pub fn raid_words(r: Raid, place: str) -> str {
+    let on = place.clone()
+    if on.is_empty() { on = if r.location.is_empty() { name_of_path(r.scene).replace("_preset.bundle", "").replace(".bundle", "") } else { r.location.clone() } }
+    let to = if on.is_empty() { "" } else { " on $on" }
+    match r.phase {
+        .Loading => if on.is_empty() { "loading" } else { "loading $on" }
+        .Starting => "raid starts$to"
+        .Playing => {
+            let side = if r.side is .Some(s) { if s is .Pmc { " · PMC" } else { " · Scav" } } else { "" }
+            "raid started$to$side · ${if r.online == .Some(true) { "online" } else { "local" }}"
+        }
+        .Idle => "not in a raid"
+    }
+}
+
+/// The text of a line of the list, without its time and kind.
+pub fn App.log_text(a: App, h: Happened) -> str {
+    if !h.task.is_empty() { return "${h.text}: ${a.desk.label(h.task)}" }
+    if h.raid is .Some(r) {
+        if r.phase is .Idle { return h.text.clone() }
+        let name = if place_of(a.places, r) is .Some(i) { a.places[i].title.clone() } else { "" }
+        return raid_words(r, name)
+    }
+    h.text.clone()
+}
+
+/// The list as text, for the clipboard.
+pub fn App.log_lines(a: App) -> str {
+    let out = ""
+    for h in a.status.log { out.push("${clock_of_day(h.time)} ${h.kind} ${a.log_text(h)}\r\n") }
+    move out
+}
+
+@derive(Copy, Eq, Show)
+pub enum Health { Good, Wait, Fail, Off }
+
+@derive(Copy, Eq)
+pub enum Reload { No, Prices, Chapters }
+
+pub struct Link { name: str, detail: str, health: Health, word: str, reload: Reload = .No, busy: bool = false }
+
+priv fn short_clock(t: f64) -> str { clock_of_day(t)[0..5].clone() }
+
+/// The rows of "Connections".
+pub fn App.links(a: App) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let mode = mode_name(a.desk.mode)
+    let t = a.tracker
+    let token = t.token(a.desk.mode)
+    if token.is_empty() { out.push(Link { name: "TarkovTracker", detail: "No token. Add one under TarkovTracker above.", health: .Off, word: "No token" }) }
+    else if t.bad { out.push(Link { name: "TarkovTracker", detail: t.line.clone(), health: .Fail, word: "Not reachable" }) }
+    else {
+        let rights = match t.rights.lookup(token) {
+            .Some(yes) => if yes { "read and write" } else { "read only" }
+            .None => "read"
+        }
+        let sending = if !t.write { " · sending is off" } else if t.error.is_empty() { "" } else { " · ${t.error}" }
+        let read = !t.line.is_empty()
+        out.push(Link {
+            name: "TarkovTracker", detail: "$mode token · $rights$sending${if read { " · ${t.line}" } else { "" }}"
+            health: if t.write && !t.error.is_empty() { .Wait } else if read { .Good } else { .Off }, word: if read { "Connected" } else { "Not read yet" }
+        })
+    }
+    let n = a.desk.book.tasks.len()
+    if n > 0 { out.push(Link { name: "Game data", detail: "tarkov.dev · $n tasks · ${a.atlas.len()} maps", health: .Good, word: "Loaded" }) }
+    else if !a.problem.is_empty() { out.push(Link { name: "Game data", detail: a.problem.clone(), health: .Fail, word: "Not loaded" }) }
+    else { out.push(Link { name: "Game data", detail: "tarkov.dev", health: .Off, word: "Loading" }) }
+
+    let prices = "Loads when you open the Crafts tab"
+    let stale = false
+    let have = false
+    if a.bench.book is .Some(b) {
+        prices = "tarkov.dev · $mode · ${b.prices.len()} items, ${b.crafts.len()} crafts · loaded ${short_clock(b.fetched)}"
+        stale = b.stale
+        have = true
+    }
+    out.push(saved_link("Flea prices", prices, have, stale, !a.bench.asked.is_empty(), a.bench.problem, .Prices))
+
+    let story = "Loads when you open the Story tab"
+    stale = false
+    have = false
+    if a.tale.book is .Some(b) {
+        let steps: u64 = 0
+        for c in b.chapters { steps += c.steps.len() }
+        story = "TarkovTracker.org · ${b.chapters.len()} chapters, $steps steps · loaded ${short_clock(b.fetched)}"
+        stale = b.stale
+        have = true
+    }
+    out.push(saved_link("Story chapters", story, have, stale, !a.tale.asked.is_empty(), a.tale.problem, .Chapters))
+
+    let s = a.status.stats
+    if s.session.is_empty() {
+        out.push(Link {
+            name: "Game logs", health: .Fail, word: "Not found"
+            detail: if s.logs_dir.is_empty() { "The Logs folder of the game was not found. Type its path under Folders above." } else { "No session folder in ${s.logs_dir}" }
+        })
+    } else { out.push(Link { name: "Game logs", detail: "${name_of_path(s.session)} · ${s.files} ${if s.files == 1 { "file" } else { "files" }}", health: .Good, word: "Reading" }) }
+
+    if !s.shots_found { out.push(Link { name: "Screenshots", detail: "The screenshots folder was not found. Type its path under Folders above.", health: .Fail, word: "Not found" }) }
+    else if a.status.shot_time > 0.0 { out.push(Link { name: "Screenshots", detail: "Last position ${clock_of_day(a.status.shot_time)}", health: .Good, word: "Watching" }) }
+    else { out.push(Link { name: "Screenshots", detail: "No position yet. Press your screenshot key in a raid.", health: .Wait, word: "Waiting" }) }
+
+    // the game runs: a raid, or a new log line in the last 5 minutes
+    let quiet = std.f64.max(std.f64.round((a.now - s.seen) / 60.0), 0.0).to_u64()
+    if !(a.raid.phase is .Idle) { out.push(Link { name: "Game", detail: raid_line(a.raid, a.place(), a.now).0, health: .Good, word: "In a raid" }) }
+    else if s.seen <= 0.0 { out.push(Link { name: "Game", detail: "No log line yet", health: .Off, word: "Not running" }) }
+    else if quiet < 5 { out.push(Link { name: "Game", detail: "Last log line ${clock_of_day(s.seen)}", health: .Good, word: "Running" }) }
+    else { out.push(Link { name: "Game", detail: "No log line for ${if quiet < 120 { "$quiet minutes" } else if quiet < 2880 { "${quiet / 60} hours" } else { "${quiet / 1440} days" }}", health: .Off, word: "Not running" }) }
+    move out
+}
+
+/// The row of data that is saved for some hours.
+priv fn saved_link(name: str, detail: str, have: bool, stale: bool, busy: bool, problem: str, reload: Reload) -> Link {
+    let text = detail.clone()
+    if !problem.is_empty() { text = if have { "$detail · could not load new data: $problem" } else { "could not load: $problem" } }
+    else if stale { text = "$detail · could not load new data" }
+    let (health, word): (Health, str) = if busy { (.Wait, "Downloading") }
+        else if !problem.is_empty() || stale { if have { (.Wait, "Old") } else { (.Fail, "Not loaded") } }
+        else if have { (.Good, "Saved") } else { (.Off, "Not loaded") }
+    Link { name: name.clone(), detail: move text, health, word: move word, reload, busy }
+}

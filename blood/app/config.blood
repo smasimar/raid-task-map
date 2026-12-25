@@ -16,7 +16,7 @@ pub struct Config {
     @std.Json(rename: "writeTT") write_tracker: bool = false
     @std.Json(rename: "autoUpdate") auto_update: bool = true
     /// Earlier versions kept one token.
-    @std.Json(rename: "token") old_token: Option<str> = .None
+    @std.Json(rename: "token", omit_empty: true) old_token: Option<str> = .None
 }
 
 pub fn Config.new() -> Config { Config { tokens: Map.new() } }

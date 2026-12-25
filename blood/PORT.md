@@ -6,7 +6,7 @@ The Python app stays the released app until every part below is done. Order of w
 |---|---|---|---|
 | 1 | Map viewer library | Leaflet | Done: `mapview`, `mapview-ui` |
 | 2 | Map window: 13 maps, floors, satellite, extracts | `index.html` | Done |
-| 3 | Config and state files, one per game mode | `raid_task_map.py` | Done; the window only reads `config.json` |
+| 3 | Config and state files, one per game mode | `raid_task_map.py` | Done |
 | 4 | Screenshot position, arrow and trail | `raid_task_map.py`, `index.html` | Done |
 | 5 | Game logs: tasks, raid, transits, raid timer | `game_logs.py` | Done |
 | 6 | Tasks tab | `index.html` | Done |
@@ -14,7 +14,7 @@ The Python app stays the released app until every part below is done. Order of w
 | 8 | TarkovTracker: read, write queue | `raid_task_map.py`, `index.html` | Done |
 | 9 | Crafts tab | `crafts.py`, `index.html` | Done |
 | 10 | Story tab, wiki guides | `story.py`, `index.html` | Done |
-| 11 | Settings tab and status | `index.html` | |
+| 11 | Settings tab and status | `index.html` | Done |
 | 12 | Updater for one `.exe` | `updater.py` | |
 
 The Python tests of a part are ported with its code.
@@ -56,6 +56,7 @@ raidmap --shot out.png crafts Profit "text to search"
 raidmap --crafts pve
 raidmap --shot out.png story the-ticket "" survivor
 raidmap --story pve
+raidmap --shot out.png settings 900
 ```
 
 Run `blood pkg fetch` once on each PC, before the first build.

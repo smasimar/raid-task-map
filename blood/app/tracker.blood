@@ -226,6 +226,7 @@ fn App.hear_progress(mut a: App, mode: str, answer: Answer, etag: str, progress:
     } else if progress is .Some(p) {
         a.tracker.bad = false
         a.tracker.line = "Progress checked $time"
+        a.status.error = ""
         a.tracker.etag = etag.clone()
         a.desk.base = .Some(p.clone())
         a.desk.refresh()
@@ -235,12 +236,20 @@ fn App.hear_progress(mut a: App, mode: str, answer: Answer, etag: str, progress:
         a.tracker.line = "TarkovTracker can't be reached. Showing the last progress it sent ($time)."
     } else if answer.status == 0 { a.tracker.line = "Could not reach TarkovTracker: ${answer.why}" }
     else { a.tracker.line = "TarkovTracker answered ${answer.status}: ${answer.why}" }
+    // the same fault comes again with each try: one line is enough
+    if a.tracker.bad {
+        let what = "${answer.status} ${answer.why}"
+        if what != a.status.error { a.note("tracker", a.tracker.line.clone(), true) }
+        a.status.error = move what
+    }
 }
 
 /// The answers to the first calls of `calls`. The worker stops at the first one that must wait.
 fn App.hear_sent(mut a: App, mode: str, calls: [Call], answers: [Answer]) {
     a.tracker.sending = false
     let any = false
+    let sent: u64 = 0
+    let before = a.tracker.error.clone()
     for i in 0..answers.len() {
         let r = answers[i]
         if !r.left.is_empty() { a.tracker.left = r.left.clone() }
@@ -260,7 +269,11 @@ fn App.hear_sent(mut a: App, mode: str, calls: [Call], answers: [Answer]) {
             if refused {
                 a.tracker.error = "$REFUSED: ${if r.why.is_empty() { "${r.status}" } else { r.why.clone() }}"
                 a.tracker.error_until = a.now + REFUSED_SHOW
-            } else { any = true }
+                a.note("tracker", "change refused and dropped (${r.status}): ${r.why}", true)
+            } else {
+                any = true
+                sent += calls[i].items.len()
+            }
             continue
         }
         if r.status == 429 {
@@ -274,9 +287,11 @@ fn App.hear_sent(mut a: App, mode: str, calls: [Call], answers: [Answer]) {
             a.tracker.retry_at = a.now + if no_rights { 600.0 } else { a.tracker.backoff }
             a.tracker.backoff = std.f64.min(a.tracker.backoff * 2.0, 600.0)
         }
+        if a.tracker.error != before { a.note("tracker", a.tracker.error.clone(), true) }
         return
     }
     if any {
+        a.note("tracker", "sent $sent ${if sent == 1 { "change" } else { "changes" }}${if a.tracker.left.is_empty() { "" } else { ", ${a.tracker.left} writes left today" }}", false)
         a.tracker.backoff = 30.0
         a.tracker.retry_at = 0.0
         if a.desk.state.pending() == 0 && !a.tracker.error.starts_with(REFUSED) { a.tracker.error = "" }

@@ -1,0 +1,183 @@
+/// The Settings tab: settings, status, and credits.
+namespace raidmap
+
+priv const OK_INK: u32 = 0x7fd45a
+priv const BAD_INK: u32 = 0xff785a
+priv const WAIT_INK: u32 = 0xe8c36a
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(16.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 2.0 } }))
+}
+
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }))
+}
+
+priv fn told_ok(mut v: ui.View<Msg>, key: str, text: str, ok: bool) {
+    v.text(key, text, v.style(ui.Style { color: .Some(paint_of(if ok { OK_INK } else { BAD_INK })), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }))
+}
+
+priv fn plate(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x171b1f, 1.0)), radius: 8.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(0x262c33, 1.0)), pad: ui.Insets.all(12.0) })
+}
+
+priv fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, s: SetupSwitch) {
+    ui.kit.checkbox(mut v, key, label, if on { .Checked } else { .Unchecked }, .FlipSetup(s), .Dark)
+}
+
+pub fn setup_page(a: App, mut v: ui.View<Msg>) {
+    v.scroll("setup", ui.Box { h: .Fill }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed { pt: 820.0 }, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            tracker_part(a, mut v)
+            folder_part(a, mut v)
+            heading(mut v, "auto", "Automatic actions")
+            v.col("autos", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+                switch_row(mut v, "tick", "Tick a task when you accept it in the game, and untick it when you complete or fail it", a.setup.auto_tick, .AutoTick)
+                switch_row(mut v, "map", "Select the map when a raid loads", a.setup.auto_map, .AutoMap)
+                switch_row(mut v, "view", "Open the Map tab when a raid loads, and go back to the Tasks tab after it", a.setup.auto_view, .AutoView)
+            }
+            v.row("save", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                ui.kit.button(mut v, "yes", "Save", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .SaveSetup)
+                ui.kit.button(mut v, "no", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .DropSetup)
+                if a.setup.changed { hint(mut v, "line", "The changes are not saved.") }
+                else if !a.setup.line.is_empty() { told_ok(mut v, "line", a.setup.line, !a.setup.broken) }
+            }
+            status_part(a, mut v)
+            about_part(mut v)
+        }
+    }
+}
+
+priv fn tracker_part(a: App, mut v: ui.View<Msg>) {
+    let s = a.setup
+    let t = ui.Theme.dark()
+    heading(mut v, "tt", "TarkovTracker")
+    v.col("ttbox", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "l", "TarkovTracker.org API token")
+        // the text of a token is not shown: someone can see your screen
+        let id = v.scope_id().child("token")
+        let secret = !s.token.value.is_empty()
+        let look = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: id, bg: .Some(t.bg), color: .Some(if secret { t.bg } else { t.text }), border_w: 1.0, border: .Some(t.border) })
+        v.text_field("token", "PVP_… or PVE_…  (leave empty to keep the current one)", s.token, .{ style: look }, { move c => Msg.SetupText { which: .Token, change: c } })
+        if secret { hint(mut v, "secret", "${s.token.value.trim().len()} characters for ${mode_name(mode_of_token(s.token.value.trim()))}, not shown here. Save to use them.") }
+        let saved: Vec<str> = []
+        for m in MODES { if s.config.tokens.lookup(m) is .Some(k) { saved.push("${mode_name(m)} (${token_hint(k)})") } }
+        if saved.len() > 0 { told_ok(mut v, "have", "Saved: ${joined_with(saved, " · ")}. Paste a token for a different mode to add it; each mode has its own token.", true) }
+        else { told_ok(mut v, "have", "No token saved yet. Create one on tarkovtracker.org → Settings → API Tokens.", false) }
+        if a.desk.modes.len() > 1 {
+            let names: Vec<str> = []
+            let at: u64 = 0
+            for i in 0..a.desk.modes.len() {
+                names.push(mode_name(a.desk.modes[i]))
+                if a.desk.modes[i] == s.mode { at = i }
+            }
+            let open = a.desk.menu is .Modes
+            v.row("mode", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                hint(mut v, "l", "Game mode")
+                v.col("m", ui.Box { w: .Fixed { pt: 170.0 }, h: if open { .Hug } else { .Fixed { pt: 34.0 } } }) { mut v =>
+                    ui.kit.select(mut v, "mode", "Game mode", names, .Some(at), open, .Dark, .Open(.Modes), { i => Msg.PickMode(i) })
+                }
+                hint(mut v, "h", "While the game runs, its own mode is used.")
+            }
+        }
+        switch_row(mut v, "write", "Send task progress to TarkovTracker", s.write, .Write)
+        if s.config.write_tracker && a.tracker.rights.lookup(a.tracker.token(a.desk.mode)) == .Some(false) {
+            told_ok(mut v, "rights", "The ${mode_name(a.desk.mode)} token has no write permission. Create a token with \"Write progress\" on tarkovtracker.org.", false)
+        } else { hint(mut v, "rights", "Sends the tasks you complete or fail in the game, and the steps you mark by hand. The token needs the \"Write progress\" permission.") }
+        v.row("read", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            tiny(mut v, "go", "Refresh progress", "Read the progress again", .ReadProgress)
+            hint(mut v, "h", "Reads your progress from TarkovTracker now. The app also reads it every 2 minutes.")
+        }
+    }
+}
+
+priv fn folder_part(a: App, mut v: ui.View<Msg>) {
+    let s = a.setup
+    let k = a.status.stats
+    heading(mut v, "folders", "Folders")
+    v.col("dirs", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "l1", "EFT screenshots folder")
+        ui.kit.field(mut v, "shots", "Leave empty for the usual folder", s.shots, .Dark, { move c => Msg.SetupText { which: .Shots, change: c } })
+        if k.shots_found { told_ok(mut v, "s", "Folder found. Bind a screenshot key in EFT (Settings → Controls).", true) }
+        else { told_ok(mut v, "s", "Folder not found. It is usually Documents\\Escape From Tarkov\\Screenshots.", false) }
+        switch_row(mut v, "delete", "Delete each screenshot after reading its position", s.delete_shots, .DeleteShots)
+        hint(mut v, "l2", "EFT logs folder")
+        ui.kit.field(mut v, "logs", "Leave empty to find it automatically", s.logs, .Dark, { move c => Msg.SetupText { which: .Logs, change: c } })
+        if k.session.is_empty() { told_ok(mut v, "g", "Game logs not found. Type the path of the Logs folder in the game folder.", false) }
+        else { told_ok(mut v, "g", "Reading ${k.logs_dir}", true) }
+    }
+}
+
+priv fn stat_card(mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    v.col(key, ui.Box { gap: 2.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "k", name)
+        v.text("v", value, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) }))
+    }
+}
+
+priv fn status_part(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    heading(mut v, "status", "Status")
+    v.row("cards", ui.Box { gap: 8.0 }) { mut v =>
+        stat_card(mut v, "mode", "Game mode", mode_name(if a.mode.is_empty() { a.desk.mode } else { a.mode }))
+        stat_card(mut v, "lines", "Log lines read", thousands(a.status.stats.lines))
+        stat_card(mut v, "wait", "Changes waiting", "${a.desk.state.pending()}")
+        stat_card(mut v, "left", "Writes left today", if a.tracker.left.is_empty() { "Not known" } else { a.tracker.left })
+    }
+    heading(mut v, "links", "Connections")
+    let rows = a.links()
+    for i in 0..rows.len() {
+        let l = rows[i]
+        let ink = match l.health {
+            .Good => paint_of(OK_INK)
+            .Wait => paint_of(WAIT_INK)
+            .Fail => paint_of(BAD_INK)
+            .Off => t.muted
+        }
+        v.row("link$i", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
+            v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(t.text) })) }
+            v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
+            if !(l.reload is .No) && !l.busy { tiny(mut v, "load", "Download now", "Download the data again", .Reload(l.reload)) }
+            v.text("word", l.word, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+        }
+    }
+    v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        heading(mut v, "h", "Activity")
+        v.space()
+        tiny(mut v, "copy", "Copy", "Copy the activity lines", .CopyLog)
+        tiny(mut v, "open", "Open logs folder", "Open the Logs folder of the game", .OpenLogs)
+    }
+    v.scroll("activity", ui.Box { h: .Fixed { pt: 200.0 }, style: plate(mut v) }) { mut v =>
+        if a.status.log.len() == 0 { hint(mut v, "none", "Nothing yet.") }
+        // the newest line is first
+        for i in 0..a.status.log.len() {
+            let h = a.status.log[a.status.log.len() - 1 - i]
+            let ink = v.style(ui.Style { color: .Some(if h.bad { paint_of(BAD_INK) } else { t.muted }), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+            v.text("l$i", "${clock_of_day(h.time)}  ${h.kind}  ${a.log_text(h)}", ink)
+        }
+    }
+}
+
+priv fn about_part(mut v: ui.View<Msg>) {
+    heading(mut v, "about", "About, credits and licenses")
+    v.col("aboutbox", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "a", "Raid Task Map is free software under the GNU General Public License, version 3. It comes with no warranty.")
+        hint(mut v, "b", "Maps: tarkov.dev and their authors (Shebuka and others), CC BY-NC-SA 4.0. Their license does not allow commercial use or use in cheat software. Game data: the tarkov.dev API. Task progress: TarkovTracker.org.")
+        hint(mut v, "c", "Game log reading is ported from TarkovMonitor (GPL-3.0). Made with the Blood language and its libraries (MIT).")
+        v.row("web", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..ABOUT_LINKS.len() { tiny(mut v, "w$i", ABOUT_LINKS[i].0, "Open the web page", .Page(ABOUT_LINKS[i].1.clone())) }
+        }
+        hint(mut v, "d", "Not affiliated with or approved by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited. This app reads only the log files of the game and the names of your screenshots. The license agreement of the game does not give permission for tools that do this; use the app at your own risk.")
+    }
+}
+
+priv const ABOUT_LINKS: [(str, str); 7] = [
+    ("GPL-3.0", "https://www.gnu.org/licenses/gpl-3.0.html"),
+    ("tarkov.dev", "https://tarkov.dev"),
+    ("CC BY-NC-SA 4.0", "https://creativecommons.org/licenses/by-nc-sa/4.0/"),
+    ("TarkovTracker", "https://tarkovtracker.org"),
+    ("TarkovMonitor", "https://github.com/the-hideout/TarkovMonitor"),
+    ("Blood", "https://github.com/anomalyco/blood"),
+    ("Source code", "https://github.com/smasimar/raid-task-map"),
+]

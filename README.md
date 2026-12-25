@@ -67,11 +67,11 @@ Tasks tab: one trader's tasks, sorted by map, with step progress.
 1. Download `raid-task-map.exe` from the
    [latest release](https://github.com/smasimar/raid-task-map/releases/latest) and put it in
    its own folder. The app keeps its settings and task lists in that folder.
-2. Start it. The app opens its window with the settings, and the map in your browser at
+2. Start it. The app opens its window, and the map in your browser at
    <http://localhost:3000>. Keep the window open while you play; close it to stop the app. The file is not signed, so Windows can show "Windows
    protected your PC" at the first start. Click **More info** → **Run anyway**.
 3. Optional: on tarkovtracker.org → Settings → API Tokens, create a token that can read
-   progress. Paste it in the token box in the app window and click **Save**.
+   progress. Paste it in the token box on the **Settings** tab of the app window and click **Save**.
 4. Optional: tick **Send task progress to TarkovTracker** and click **Save**. The token
    then also needs "Write progress".
 5. In the game (Settings → Controls), bind a key to **Screenshot**.
@@ -87,7 +87,7 @@ as not found, type its path.
 
 ### On a phone or laptop
 
-1. In the app window, under **Other devices**, tick **Show the map on a phone or laptop in
+1. In the app window, open **Settings** → **Other devices**, tick **Show the map on a phone or laptop in
    your home network** and click **Save**.
 2. If Windows asks about the firewall, allow private networks.
 3. The app window now shows an address and a key. Open the address on the device and type the

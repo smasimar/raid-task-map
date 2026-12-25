@@ -4,8 +4,9 @@ namespace raidmap
 priv const OK_INK: u32 = 0x7fd45a
 priv const BAD_INK: u32 = 0xff785a
 priv const WAIT_INK: u32 = 0xe8c36a
+/// The Status tab fits in this size.
 priv const WIDTH: f32 = 760.0
-priv const HEIGHT: f32 = 800.0
+priv const HEIGHT: f32 = 640.0
 
 priv fn paint_of(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
@@ -36,7 +37,7 @@ pub fn draw(p: Panel, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
         v.row("top", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
-            for (pane, name) in [(Pane.Settings, "Settings"), (Pane.Status, "Status"), (Pane.About, "About")] {
+            for (pane, name) in [(Pane.Status, "Status"), (Pane.Settings, "Settings"), (Pane.About, "About")] {
                 button(mut v, name, name, if p.pane == pane { .Secondary } else { .Ghost }, .Show(pane))
             }
             v.space()
@@ -50,14 +51,18 @@ pub fn draw(p: Panel, mut v: ui.View<Msg>) {
                 if p.now.update == "available" { button(mut v, "go", "Update", .Secondary, .Do(.Install)) } else { button(mut v, "again", "Restart now", .Secondary, .Restart) }
             }
         }
-        v.scroll("page", ui.Box { h: .Fill }) { mut v =>
-            v.col("in", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 16.0 } }) { mut v =>
-                match p.pane {
-                    .Settings => settings_page(p, mut v)
-                    .Status => status_page(p, mut v)
-                    .About => about_page(mut v)
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            // each tab has its own scroll place
+            v.scroll(pane_key(p.pane), ui.Box { h: .Fill }) { mut v =>
+                v.col("in", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 4.0, bottom: 8.0 } }) { mut v =>
+                    match p.pane {
+                        .Settings => settings_page(p, mut v)
+                        .Status => status_page(p, mut v)
+                        .About => about_page(mut v)
+                    }
                 }
             }
+            scroll_bar(p.bar, mut v)
         }
         v.row("end", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
             if p.changed { hint(mut v, "line", "The changes are not saved.") }
@@ -69,6 +74,55 @@ pub fn draw(p: Panel, mut v: ui.View<Msg>) {
                 button(mut v, "yes", "Save", .Primary, .Save)
             }
         }
+    }
+}
+
+priv fn pane_key(pane: Pane) -> str {
+    match pane {
+        .Status => "status"
+        .Settings => "settings"
+        .About => "about"
+    }
+}
+
+/// The library has no scroll bar. The space for it is always there, so the content does not move.
+priv fn scroll_bar(b: Bar, mut v: ui.View<Msg>) {
+    if !b.needed() {
+        v.spacer("bar", .Fixed { pt: 12.0 }, .Fill)
+        return
+    }
+    let (top, size) = b.thumb()
+    v.col("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(paint_of(0x171b1f)) }) }) { mut v =>
+        v.spacer("above", .Fill, .Fixed { pt: top })
+        v.row("line", ui.Box { h: .Fixed { pt: size }, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { radius: 4.0, bg: .Some(paint_of(0x5a646f)) }) })
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button, clicks: _ } => if button is .Left { .Send(.BarDown(ev.y)) } else { .Pass }
+            .Move => .Send(.BarMove(ev.y))
+            .Up { button: _ } => .Send(.BarUp)
+            .Cancel => .Send(.BarUp)
+            _ => .Pass
+        }
+    }
+}
+
+/// Measures the open tab as it is on the screen, for the scroll bar, and scrolls to where the bar wants.
+priv fn follow_bar(mut w: ui.Scene<Msg>, mut p: Panel) {
+    let id = ui.key("root").child("body").child(pane_key(p.pane))
+    let .Some(view) = w.rect_of(id) else { return }
+    let .Some(all) = w.rect_of(id.child("in")) else { return }
+    let b = Bar { view: view.h, all: all.h, at: w.scroll_of(id) }
+    if p.scroll_to is .Some(to) {
+        p.scroll_to = .None
+        w.input_with(mut p, .Wheel { x: view.x + 4.0, y: view.y + view.h / 2.0, dy: to - b.at }, draw, on)
+        b.at = w.scroll_of(id)
+    }
+    if b != p.bar {
+        p.bar = b
+        w.invalidate()
     }
 }
 
@@ -137,25 +191,24 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
     heading(mut v, "others", "Other devices")
     v.col("lan", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
         switch_row(mut v, "on", "Show the map on a phone or laptop in your home network", p.draft.lan, .Lan)
-        if !f.config.lan { hint(mut v, "off", "Off: only this PC can open the page. On: a device in your network can open it too, with a key. The page with only the map needs no key.") }
+        if !f.config.lan { hint(mut v, "off", "Off: only this PC can open the page. On: a device in your network can open it too.") }
         else if !f.lan_error.is_empty() { told(mut v, "bad", "Not open: ${f.lan_error}", false) }
         else if !f.lan_open { hint(mut v, "wait", "Opening…") }
         else if f.addresses.is_empty() { told(mut v, "none", "This PC has no address in a home network.", false) }
         else {
             let first = "http://${f.addresses[0]}:${lan_port(f.port)}"
-            shared(mut v, "all", "All tabs", first)
-            shared(mut v, "key", "Key for all tabs", f.config.lan_key)
-            shared(mut v, "mini", "Only the map", "$first/mini")
-            hint(mut v, "open", "The page with only the map needs no key: any device in your network can see your position and task locations there, but cannot change anything.")
+            v.row("all", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                shared(mut v, "All tabs", first)
+                v.spacer("s", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+                hint(mut v, "k", "Key")
+                v.text("key", f.config.lan_key, address_style(mut v))
+                button(mut v, "new", "New key", .Secondary, .NewKey)
+            }
+            v.row("mini", ui.Box { gap: 10.0, align: .Center }) { mut v => shared(mut v, "Only the map", "$first/mini") }
             if f.addresses.len() > 1 {
                 let rest = ""
                 for i in 1..f.addresses.len() { rest.push("${if i > 1 { " or " } else { "" }}${f.addresses[i]}") }
                 hint(mut v, "rest", "If the address does not answer, try $rest.")
-            }
-            hint(mut v, "wall", "The first time, Windows asks about the firewall: allow private networks.")
-            v.row("n", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                button(mut v, "new", "New key", .Secondary, .NewKey)
-                hint(mut v, "h", "Devices that have the old key must type the new one.")
             }
         }
     }
@@ -173,13 +226,12 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
     }
 }
 
-/// An address or a key to type on another device.
-priv fn shared(mut v: ui.View<Msg>, key: str, name: str, value: str) {
-    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => hint(mut v, "t", name) }
-        v.text("v", value, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
-        button(mut v, "copy", "Copy", .Ghost, .Copy(value.clone()))
-    }
+priv fn address_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }) }
+
+/// An address to type on another device.
+priv fn shared(mut v: ui.View<Msg>, name: str, address: str) {
+    v.col("n", ui.Box { w: .Fixed { pt: 90.0 } }) { mut v => hint(mut v, "t", name) }
+    v.text("v", address, address_style(mut v))
 }
 
 priv fn patch_notes(p: Panel, mut v: ui.View<Msg>) {
@@ -319,6 +371,7 @@ pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.
         }
         let kind = w.step_host_with(p, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        follow_bar(mut w, mut p)
     }
     sh.close()
 }
@@ -336,7 +389,7 @@ priv fn do_ask(desk: std.sync.Shared<std.sync.Mutex<Core>>, mut p: Panel, chores
         }
         .NewKey => {
             change_key(desk, now)
-            p.tell("There is a new key.", false)
+            p.tell("There is a new key. Devices that have the old one must type it.", false)
         }
         .Page(url) => if !open_page(url) { p.tell("Cannot open the web page.", true) }
         .Copy(words) => if copy_text(words) { p.tell("Copied.", false) } else { p.tell("Cannot use the clipboard.", true) }

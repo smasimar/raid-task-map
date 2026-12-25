@@ -2,7 +2,7 @@
 namespace raidmap
 
 @derive(Copy, Eq)
-pub enum Pane { Settings, Status, About }
+pub enum Pane { Status, Settings, About }
 
 @derive(Copy, Eq)
 pub enum Input { Token, Shots, Logs }
@@ -21,8 +21,11 @@ pub enum Msg {
     NewKey
     /// Opens a web page.
     Page(str)
-    Copy(str)
     CopyActivity
+    /// The pointer on the scroll bar: pressed, moved and released.
+    BarDown(f32)
+    BarMove(f32)
+    BarUp
     OpenLogs
     Do(Chore)
     ShowNotes
@@ -33,7 +36,11 @@ pub enum Msg {
 pub enum Ask { Save, NewKey, Page(str), Copy(str), OpenLogs, Do(Chore), Restart }
 
 pub struct Panel {
-    pane: Pane = .Settings
+    pane: Pane = .Status
+    bar: Bar = Bar {}
+    /// Where the pointer holds the thumb of the scroll bar, and the place to scroll to.
+    held: Option<f32> = .None
+    scroll_to: Option<f32> = .None
     token: ui.TextField = ui.TextField {}
     shots: ui.TextField = ui.TextField {}
     logs: ui.TextField = ui.TextField {}
@@ -222,13 +229,20 @@ pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .NewKey => p.asks.push(.NewKey)
         .Page(url) => p.asks.push(.Page(url.clone()))
-        .Copy(text) => p.asks.push(.Copy(text.clone()))
         .CopyActivity => {
             let text = ""
             for h in p.now.activity { text.push("${clock_of(h.time)} ${h.kind} ${h.text}\r\n") }
             p.asks.push(.Copy(move text))
         }
         .OpenLogs => p.asks.push(.OpenLogs)
+        .BarDown(y) => {
+            let (top, size) = p.bar.thumb()
+            let hold = if y >= top && y < top + size { y - top } else { size / 2.0 }
+            p.held = .Some(hold)
+            p.scroll_to = .Some(p.bar.place_of(y - hold))
+        }
+        .BarMove(y) => if p.held is .Some(hold) { p.scroll_to = .Some(p.bar.place_of(y - hold)) }
+        .BarUp => p.held = .None
         .Do(chore) => p.asks.push(.Do(chore.clone()))
         .ShowNotes => {
             p.notes_open = !p.notes_open
@@ -241,6 +255,26 @@ pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Restart => p.asks.push(.Restart)
     }
     move cmds
+}
+
+/// The scroll bar of the open tab: the height of the view and of all its content, and how far it is scrolled.
+@derive(Copy, Eq)
+pub struct Bar { view: f32 = 0.0, all: f32 = 0.0, at: f32 = 0.0 }
+
+pub fn Bar.needed(b: Bar) -> bool { b.view > 0.0 && b.all > b.view + 0.5 }
+
+/// The top and the height of the thumb.
+pub fn Bar.thumb(b: Bar) -> (f32, f32) {
+    if !b.needed() { return (0.0, b.view) }
+    let size = std.f32.min(std.f32.max(b.view * b.view / b.all, 28.0), b.view)
+    ((b.view - size) * std.f32.min(std.f32.max(b.at / (b.all - b.view), 0.0), 1.0), size)
+}
+
+/// How far to scroll so that the top of the thumb is at `top`.
+fn Bar.place_of(b: Bar, top: f32) -> f32 {
+    let (_, size) = b.thumb()
+    if !b.needed() || b.view <= size { return 0.0 }
+    std.f32.min(std.f32.max(top / (b.view - size), 0.0), 1.0) * (b.all - b.view)
 }
 
 // ---------------------------------------------------------------- texts
@@ -338,6 +372,17 @@ test "a changed value waits for Save, and Cancel puts the saved one back" {
     assert !p.changed && !p.choices().lan && p.choices().mode == "pve"
     let _ = on(mut p, .Save, ui.Cmds.new())
     assert p.asks.len() == 1
+}
+
+test "the scroll bar" {
+    let b = Bar { view: 400.0, all: 1600.0, at: 600.0 }
+    assert b.needed() && b.thumb() == (150.0, 100.0) && b.place_of(150.0) == 600.0 && b.place_of(999.0) == 1200.0 && b.place_of(-5.0) == 0.0
+    assert !(Bar { view: 400.0, all: 400.0 }).needed()
+    let p = test_panel()
+    p.bar = b
+    let _ = on(mut p, .BarDown(160.0), ui.Cmds.new())
+    let _ = on(mut p, .BarMove(310.0), ui.Cmds.new())
+    assert p.scroll_to == .Some(1200.0)
 }
 
 test "the rows of the connections" {

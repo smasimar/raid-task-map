@@ -16,8 +16,11 @@ pub enum Msg {
     Flip(Switch)
     OpenModes
     PickMode(u64)
-    Save
-    Cancel
+    /// Enter in a text field.
+    Entered
+    /// The answers to "The game is running": close the program, or not.
+    Leave
+    Stay
     NewKey
     /// Opens a web page.
     Page(str)
@@ -33,7 +36,7 @@ pub enum Msg {
 }
 
 /// What the window loop must do: things that need Windows or the files.
-pub enum Ask { Save, NewKey, Page(str), Copy(str), OpenLogs, Do(Chore), Restart }
+pub enum Ask { Leave, Save, NewKey, Page(str), Copy(str), OpenLogs, Do(Chore), Restart }
 
 pub struct Panel {
     pane: Pane = .Status
@@ -44,14 +47,17 @@ pub struct Panel {
     token: ui.TextField = ui.TextField {}
     shots: ui.TextField = ui.TextField {}
     logs: ui.TextField = ui.TextField {}
-    /// The switches and the game mode, before you save.
+    /// The switches and the game mode. A click changes them here, and the loop saves them at once.
     draft: Choices = Choices {}
     modes_open: bool = false
-    /// The values are not as they are saved.
-    changed: bool = false
-    /// The result of the last click, and whether it is a fault.
+    /// Text that is not saved yet: it is when you press Enter, go out of the field or paste a token.
+    typed: bool = false
+    /// The result of the last click, whether it is a fault, and when it goes away.
     line: str = ""
     bad: bool = false
+    until: f64 = 0.0
+    /// The question about closing the program is open.
+    leaving: bool = false
     notes_open: bool = false
     notes: Option<Noted> = .None
     asks: Vec<Ask> = []
@@ -84,6 +90,8 @@ pub struct Facts {
     activity: Vec<Happened> = []
     /// A task in the list has no name yet.
     nameless: bool = false
+    /// The game is open on this PC.
+    game: bool = false
     /// Seconds between the local clock and UTC, and the time now in UTC.
     zone: f64 = 0.0
     time: f64 = 0.0
@@ -92,10 +100,12 @@ pub struct Facts {
 /// Downloaded data that is saved for some hours.
 pub struct Book { busy: bool = false, error: str = "", fetched: f64 = 0.0, detail: str = "" }
 
-pub fn look(desk: std.sync.Shared<std.sync.Mutex<Core>>) -> Facts needs { std.sys.Clock } {
+pub fn look(desk: std.sync.Shared<std.sync.Mutex<Core>>) -> Facts needs { std.sys.Clock, Win } {
     let time = utc_now()
     let zone = std.f64.round(local_now() - time)
-    desk.with_mutex { c => c.facts(time, zone) }
+    let f = desk.with_mutex { c => c.facts(time, zone) }
+    f.game = game_runs()
+    move f
 }
 
 fn Core.facts(c: Core, time: f64, zone: f64) -> Facts {
@@ -140,34 +150,31 @@ priv fn book_of(s: Option<Saved>, from: str, parts: [str]) -> Book {
 
 pub fn Panel.new(move now: Facts) -> Panel {
     let p = Panel { now: move now }
+    p.shots.set(p.now.config.shots_dir)
+    p.logs.set(p.now.config.logs_dir)
     p.fill()
     move p
 }
 
-/// Puts the saved values back.
-fn Panel.fill(mut p: Panel) {
+/// Shows the saved switches and mode. The text fields stay: they keep the place of the cursor.
+priv fn Panel.fill(mut p: Panel) {
     let c = p.now.config
-    p.token.set("")
-    p.shots.set(c.shots_dir)
-    p.logs.set(c.logs_dir)
     p.draft = Choices {
         mode: p.now.mode.clone(), write: c.write_tracker, delete_shots: c.delete_shots, auto_tick: c.auto_tick
         auto_map: c.auto_map, auto_view: c.auto_view, auto_update: c.auto_update, lan: c.lan
     }
-    p.modes_open = false
-    p.changed = false
 }
 
-/// New facts. The fields follow them while nothing in them waits for Save.
+/// The settings are saved.
+pub fn Panel.saved(mut p: Panel, move now: Facts) {
+    p.token.set("")
+    p.typed = false
+    p.hear(move now)
+}
+
 pub fn Panel.hear(mut p: Panel, move now: Facts) {
     p.now = move now
-    if !p.changed && !p.modes_open && p.shots.value == p.now.config.shots_dir && p.logs.value == p.now.config.logs_dir { p.fill_switches() }
-}
-
-/// The game can change the mode. The text fields stay: they keep the place of the cursor.
-priv fn Panel.fill_switches(mut p: Panel) {
-    p.draft.mode = p.now.mode.clone()
-    p.draft.lan = p.now.config.lan
+    p.fill()
 }
 
 pub fn Panel.choices(p: Panel) -> Choices {
@@ -178,9 +185,11 @@ pub fn Panel.choices(p: Panel) -> Choices {
     move s
 }
 
-pub fn Panel.tell(mut p: Panel, line: str, bad: bool) {
+/// Shows a line for some seconds.
+pub fn Panel.tell(mut p: Panel, line: str, bad: bool, now: f64) {
     p.line = line.clone()
     p.bad = bad
+    p.until = now + 5.0
 }
 
 /// The modes that have a token.
@@ -200,7 +209,8 @@ pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .Shots => { let _ = p.shots.apply_change(change) }
                 .Logs => { let _ = p.logs.apply_change(change) }
             }
-            if !p.token.value.is_empty() || p.shots.value != p.now.config.shots_dir || p.logs.value != p.now.config.logs_dir { p.changed = true }
+            p.typed = !p.token.value.is_empty() || p.shots.value != p.now.config.shots_dir || p.logs.value != p.now.config.logs_dir
+            if p.typed && which is .Token && change.operation is ui.FieldOperation.Paste { p.asks.push(.Save) }
         }
         .Flip(s) => {
             match s {
@@ -212,21 +222,19 @@ pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .AutoUpdate => p.draft.auto_update = !p.draft.auto_update
                 .Lan => p.draft.lan = !p.draft.lan
             }
-            p.changed = true
+            p.asks.push(.Save)
         }
         .OpenModes => p.modes_open = !p.modes_open
         .PickMode(i) => {
             let modes = p.now.modes()
             if i < modes.len() && modes[i] != p.draft.mode {
                 p.draft.mode = modes[i].clone()
-                p.changed = true
+                p.asks.push(.Save)
             }
         }
-        .Save => p.asks.push(.Save)
-        .Cancel => {
-            p.fill()
-            p.tell("", false)
-        }
+        .Entered => if p.typed { p.asks.push(.Save) }
+        .Leave => p.asks.push(.Leave)
+        .Stay => p.leaving = false
         .NewKey => p.asks.push(.NewKey)
         .Page(url) => p.asks.push(.Page(url.clone()))
         .CopyActivity => {
@@ -333,11 +341,11 @@ pub fn Facts.links(f: Facts) -> Vec<Link> {
     if !s.shots_found { out.push(Link { name: "Screenshots", detail: "The screenshots folder was not found. Type its path in Settings.", health: .Fail, word: "Not found" }) }
     else if s.shot_time > 0.0 { out.push(Link { name: "Screenshots", detail: "Last position ${clock_of(s.shot_time + f.zone)}", health: .Good, word: "Watching" }) }
     else { out.push(Link { name: "Screenshots", detail: "No position yet. Press your screenshot key in a raid.", health: .Wait, word: "Waiting" }) }
-    // the game runs: a new log line in the last 5 minutes
     let quiet = std.f64.max(std.f64.round((f.time - s.seen) / 60.0), 0.0).to_u64()
-    if s.seen <= 0.0 { out.push(Link { name: "Game", detail: "No log line yet", health: .Off, word: "Not running" }) }
-    else if quiet < 5 { out.push(Link { name: "Game", detail: "${if f.raid.is_empty() { "" } else { "${f.raid} · " }}last log line ${clock_of(s.seen + f.zone)}", health: .Good, word: "Running" }) }
-    else { out.push(Link { name: "Game", detail: "No log line for ${if quiet < 120 { "$quiet minutes" } else if quiet < 2880 { "${quiet / 60} hours" } else { "${quiet / 1440} days" }}", health: .Off, word: "Not running" }) }
+    let ago = if s.seen <= 0.0 { "No log line yet" } else if f.game || quiet < 5 { "last log line ${clock_of(s.seen + f.zone)}" }
+        else { "No log line for ${if quiet < 120 { "$quiet minutes" } else if quiet < 2880 { "${quiet / 60} hours" } else { "${quiet / 1440} days" }}" }
+    if f.game { out.push(Link { name: "Game", detail: "${if f.raid.is_empty() { "" } else { "${f.raid} · " }}$ago", health: .Good, word: "Running" }) }
+    else { out.push(Link { name: "Game", detail: move ago, health: .Off, word: "Not running" }) }
     move out
 }
 
@@ -363,15 +371,25 @@ fn test_panel() -> Panel {
     Panel.new(core.facts(100.0, 3600.0))
 }
 
-test "a changed value waits for Save, and Cancel puts the saved one back" {
+test "a click saves at once, and text waits for Enter" {
     let p = test_panel()
     let _ = on(mut p, .Flip(.Lan), ui.Cmds.new())
     let _ = on(mut p, .PickMode(0), ui.Cmds.new())
-    assert p.changed && p.choices().lan && p.choices().mode == "regular" && p.asks.is_empty()
-    let _ = on(mut p, .Cancel, ui.Cmds.new())
-    assert !p.changed && !p.choices().lan && p.choices().mode == "pve"
-    let _ = on(mut p, .Save, ui.Cmds.new())
-    assert p.asks.len() == 1
+    assert p.asks.len() == 2 && p.choices().lan && p.choices().mode == "regular"
+    p.asks.clear()
+    let _ = on(mut p, .Entered, ui.Cmds.new())
+    assert p.asks.is_empty()
+    p.token.set("PVE_test_token_2")
+    p.typed = true
+    let _ = on(mut p, .Entered, ui.Cmds.new())
+    assert p.asks.len() == 1 && p.choices().token == "PVE_test_token_2"
+    p.saved(test_panel().now.clone())
+    assert !p.typed && p.token.value.is_empty() && p.choices().mode == "pve"
+    // a pasted token is complete
+    p.asks.clear()
+    let pasted = ui.FieldChange { operation: .Paste, selection: p.token.selection, text: "PVE_test_token_3" }
+    let _ = on(mut p, .Type { which: .Token, change: pasted }, ui.Cmds.new())
+    assert p.asks.len() == 1 && p.choices().token == "PVE_test_token_3"
 }
 
 test "the scroll bar" {

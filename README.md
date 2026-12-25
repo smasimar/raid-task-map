@@ -4,7 +4,8 @@ A local companion for Escape from Tarkov. It shows your tasks, their locations, 
 extracts and your position on a map.
 
 It reads only the game's log files and the file names of your screenshots (the game
-writes your position into them). It does not read game memory or network traffic, and
+writes your position into them), and looks in the Windows list of programs to see if
+the game runs. It does not read game memory or network traffic, and
 it does not change game files. The game's license agreement does not permit such tools.
 Use the app at your own risk.
 
@@ -68,27 +69,28 @@ Tasks tab: one trader's tasks, sorted by map, with step progress.
    [latest release](https://github.com/smasimar/raid-task-map/releases/latest) and put it in
    its own folder. The app keeps its settings and task lists in that folder.
 2. Start it. The app opens its window, and the map in your browser at
-   <http://localhost:3000>. Keep the window open while you play; close it to stop the app. The file is not signed, so Windows can show "Windows
+   <http://localhost:3000>. Keep the window open while you play; close it to stop the app. If the
+   game runs, the app asks first. The file is not signed, so Windows can show "Windows
    protected your PC" at the first start. Click **More info** → **Run anyway**.
 3. Optional: on tarkovtracker.org → Settings → API Tokens, create a token that can read
-   progress. Paste it in the token box on the **Settings** tab of the app window and click **Save**.
-4. Optional: tick **Send task progress to TarkovTracker** and click **Save**. The token
+   progress. Paste it in the token box on the **Settings** tab of the app window. A token that you type needs **Enter**.
+4. Optional: tick **Send task progress to TarkovTracker**. The token
    then also needs "Write progress".
 5. In the game (Settings → Controls), bind a key to **Screenshot**.
 6. On the Tasks tab, tick your tasks, or click **Read past logs**: the app then finds the
    tasks you accepted in the game's old log files, and you select which to tick.
 
-A token is for one game mode (`PVP_` or `PVE_` prefix). To use both modes, save one
-token, then save the other in the same box. While the game runs, the app uses the
+A token is for one game mode (`PVP_` or `PVE_` prefix). To use both modes, paste one
+token, then paste the other in the same box. While the game runs, the app uses the
 game's mode; otherwise it uses **Game mode** in the app window.
 
 The app finds the `Logs` and screenshots folders automatically. If the app window shows one
-as not found, type its path.
+as not found, type its path and press **Enter**.
 
 ### On a phone or laptop
 
 1. In the app window, open **Settings** → **Other devices**, tick **Show the map on a phone or laptop in
-   your home network** and click **Save**.
+   your home network**.
 2. If Windows asks about the firewall, allow private networks.
 3. The app window now shows an address and a key. Open the address on the device and type the
    key. The device keeps the key.

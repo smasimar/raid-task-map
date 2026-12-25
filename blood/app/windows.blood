@@ -16,9 +16,19 @@ pub shareable extern service Win {
     fn memory_put(to: u64, @ptr from: [u16], size: u64) -> () = "RtlMoveMemory";
     fn module_path(module: u64, @ptr mut path: [u16], size: u32) -> u32 = "GetModuleFileNameW";
     fn go_to(@ptr folder: [u16]) -> i32 = "SetCurrentDirectoryW";
+    fn list_programs(flags: u32, id: u32) -> u64 = "CreateToolhelp32Snapshot";
+    fn first_program(list: u64, @ptr mut entry: [u16]) -> i32 = "Process32FirstW";
+    fn next_program(list: u64, @ptr mut entry: [u16]) -> i32 = "Process32NextW";
+    fn close_list(list: u64) -> i32 = "CloseHandle";
+    fn find_window(@ptr class: [u16], @ptr title: [u16]) -> u64 = "FindWindowW";
+    fn show_window(window: u64, how: i32) -> i32 = "ShowWindow";
+    fn is_small(window: u64) -> i32 = "IsIconic";
+    fn to_front(window: u64) -> i32 = "SetForegroundWindow";
     fn message(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
 }
 
+/// The class that the ui library gives its windows.
+priv const WINDOW_CLASS: str = "BloodUiWindowClass"
 priv const DOCUMENTS: i32 = 5
 /// HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER.
 priv const HIVES: [u64; 2] = [0xFFFF_FFFF_8000_0002, 0xFFFF_FFFF_8000_0001]
@@ -68,6 +78,34 @@ pub fn program_path() -> str needs { Win } {
 
 /// Makes `folder` the current one.
 pub fn go_to(folder: str) -> bool needs { Win } { Win.go_to(std.sys.utf8_to_utf16_nul(folder)) != 0 }
+
+/// The game is in the list of programs of Windows. This reads only the names in the list.
+pub fn game_runs() -> bool needs { Win } { program_runs("escapefromtarkov.exe") }
+
+priv fn program_runs(name: str) -> bool needs { Win } {
+    let list = Win.list_programs(2, 0)
+    if list == 0 || list == 0xFFFF_FFFF_FFFF_FFFF { return false }
+    // PROCESSENTRY32W: 568 bytes, its size at the start, and the name of the file from byte 44
+    let entry: Vec<u16> = Vec.filled(284, 0)
+    entry[0] = 568
+    let more = Win.first_program(list, mut entry) != 0
+    let found = false
+    while more && !found {
+        found = std.text.ascii_lower_str(from_wide(entry[22..284])) == name
+        more = Win.next_program(list, mut entry) != 0
+    }
+    let _ = Win.close_list(list)
+    found
+}
+
+/// Shows the window when it is minimized or behind others.
+pub fn show_window() needs { Win } {
+    let w = Win.find_window(wide(WINDOW_CLASS), wide("Raid Task Map"))
+    if w == 0 { return }
+    // 9: as it was before it was minimized
+    if Win.is_small(w) != 0 { let _ = Win.show_window(w, 9) }
+    let _ = Win.to_front(w)
+}
 
 /// The options, for a start with no console.
 pub fn show_help(text: str) needs { Win } {

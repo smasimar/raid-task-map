@@ -12,6 +12,9 @@ pub const GET_PATHS: [str; 14] = [
     "/", "/index.html", "/maps.json", "/api/app", "/api/config", "/api/state", "/api/quests", "/api/writes", "/api/status"
     "/api/progress", "/api/crafts", "/api/story", "/api/update", "/api/update/notes"
 ]
+/// The page with only the map, and the little that it reads. These need no key, so an answer here has
+/// no name, no text of yours, no settings, and nothing that changes something.
+pub const MINI_PATHS: [str; 7] = ["/mini", "/mini/", "/mini/maps.json", "/mini/config", "/mini/state", "/mini/quests", "/mini/progress"]
 pub const POST_PATHS: [str; 14] = [
     "/api/config", "/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"
     "/api/past-logs", "/api/open-logs", "/api/update/check", "/api/update/apply", "/api/update/restart"
@@ -37,7 +40,7 @@ pub fn answer_get(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, pat
     needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
 {
     match path {
-        "/" | "/index.html" => {
+        "/" | "/index.html" | "/mini" | "/mini/" => {
             let file = desk.with_mutex { c => c.page_file.clone() }
             let page = DATA_PAGE.clone()
             if !file.is_empty() {
@@ -46,11 +49,22 @@ pub fn answer_get(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, pat
             }
             Reply { status: 200, body: move page, kind: "text/html; charset=utf-8" }
         }
-        "/maps.json" => ok(DATA_MAPS)
+        "/maps.json" | "/mini/maps.json" => ok(DATA_MAPS)
         "/api/app" => ok("{\"app\":\"raid-task-map\",\"version\":\"$VERSION\"}")
         "/api/config" => ok(config_json(desk, remote))
         "/api/state" => ok(desk.with_mutex { c => "{\"position\":${c.position},\"game\":${c.game}}" })
         "/api/quests" => ok(desk.with_mutex { c => "{\"modes\":${std.json.encode(c.state.modes)},\"migrated\":${std.json.encode(c.state.migrated)}}" })
+        "/mini/config" => ok(desk.with_mutex { c => "{\"hasToken\":${!c.token(c.mode()).is_empty()},\"gameMode\":${quoted(c.mode())},\"tokens\":{},\"remote\":true}" })
+        "/mini/state" => ok(desk.with_mutex { c => "{\"position\":${mini_position(c.position)},\"game\":${c.game}}" })
+        "/mini/quests" => ok(desk.with_mutex { c =>
+            let mode = c.mode()
+            let ids: Vec<str> = if c.state.modes.lookup(mode) is .Some(m) { m.selected.clone() } else { [] }
+            "{\"modes\":{${quoted(mode)}:{\"selected\":${std.json.encode(ids)},\"custom\":[]}},\"migrated\":[]}"
+        })
+        "/mini/progress" => {
+            let all = progress(desk, false)
+            if all.status == 200 { Reply { status: 200, body: mini_progress(all.body), stale: all.stale } } else { fault(all.status, "no progress") }
+        }
         "/api/writes" => ok(desk.with_mutex { c => c.writes_json() })
         "/api/status" => {
             let now = utc_now()
@@ -81,6 +95,31 @@ pub fn answer_get(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, pat
         }
         _ => fault(404, "not found")
     }
+}
+
+/// The position without the name of the screenshot.
+fn mini_position(position: str) -> str {
+    if position == "null" { "null" } else { with_fields(std.json.Cursor.new(std.bytes.of_str(position)), [("filename", "\"\"")]) }
+}
+
+/// Only what the map needs: which tasks and steps are done, the level and the faction.
+fn mini_progress(body: str) -> str {
+    let .Some(d) = child_of(std.json.Cursor.new(std.bytes.of_str(body)), "data") else { return "{\"data\":{}}" }
+    let parts: Vec<str> = []
+    for (key, other) in [("tasksProgress", "[]"), ("taskObjectivesProgress", "[]"), ("tradersProgress", "[]"), ("playerLevel", "1"), ("pmcFaction", "\"USEC\"")] {
+        parts.push("\"$key\":${raw_of(d, key, other)}")
+    }
+    "{\"data\":{${with_commas(parts)}}}"
+}
+
+/// The form of an event for the page with only the map. `.None`: that page does not need it.
+pub fn mini_event(event: str) -> Option<str> {
+    if event.starts_with("{\"type\":\"position\"") { return .Some(mini_position(event)) }
+    if event.starts_with("{\"type\":\"game\"") { return .Some(event.clone()) }
+    if event.starts_with("{\"type\":\"progress\"") { return .Some("{\"type\":\"progress\"}") }
+    // the page reads the list again: the event has your own notes in it
+    if event.starts_with("{\"type\":\"quests\"") || event.starts_with("{\"type\":\"config\"") { return .Some("{\"type\":\"config\"}") }
+    .None
 }
 
 /// The settings for the page. Another device gets no paths, keys or parts of a token.
@@ -518,4 +557,13 @@ priv fn read_past(desk: std.sync.Shared<std.sync.Mutex<Core>>, apply: bool, now:
         } }
     }
     ok("{\"changes\":{$out},\"messages\":${past.messages},\"applied\":$apply}")
+}
+
+test "the page with only the map gets no name and no notes" {
+    let p = mini_progress("{\"data\":{\"displayName\":\"Someone\",\"userId\":\"u1\",\"playerLevel\":7,\"tasksProgress\":[{\"id\":\"a\"}]},\"meta\":{\"self\":\"u1\"}}")
+    assert !p.contains("Someone") && !p.contains("u1") && p.contains("\"playerLevel\":7") && p.contains("[{\"id\":\"a\"}]") && p.contains("\"pmcFaction\":\"USEC\"")
+    assert mini_event("{\"type\":\"activity\",\"text\":\"C:/Users/x\"}") is .None && mini_event("{\"type\":\"writes\"}") is .None && mini_event("{\"type\":\"update\"}") is .None
+    assert mini_event("{\"type\":\"quests\",\"custom\":[\"My note\"]}") == .Some("{\"type\":\"config\"}")
+    let at = mini_event("{\"type\":\"position\",\"x\":1.5,\"filename\":\"shot.png\",\"time\":2.0}") ?? ""
+    assert at.contains("\"x\":1.5") && !at.contains("shot.png")
 }

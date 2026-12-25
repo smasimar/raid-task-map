@@ -1025,5 +1025,39 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
     "a reload on the Crafts tab shows the item names");
   assert(d2.getElementById("craftNote").textContent.startsWith("PvE"), "and the prices of the game mode of the token");
   dom2.window.close();
+
+  // the address /mini: only the map, and only requests that need no key
+  const miniAsked = [], miniErrors = [];
+  const dom3 = new JSDOM(html, {
+    runScripts: "dangerously", pretendToBeVisual: true, url: "http://192.168.1.5:3001/mini",
+    beforeParse(w3) {
+      w3.localStorage.setItem("tqm.tab", JSON.stringify("settings"));   // from the full page in the same browser
+      w3.addEventListener("error", (e) => miniErrors.push(e.message));
+      w3.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith("/")) miniAsked.push((opts?.method || "GET") + " " + u);
+        if (u.endsWith(".svg")) return { ok: true, status: 200, text: async () => svg };
+        const own = { "/mini/quests": quests, "/mini/maps.json": routes["/maps.json"], "/mini/config": { hasToken: true, gameMode: "regular", tokens: {}, remote: true },
+          "/mini/state": { position: null, game: null } }[u] || routes[u.replace("/mini/", "/api/")];
+        return own ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(own)) } : { ok: false, status: 404, statusText: "nf", json: async () => ({}) };
+      };
+      w3.EventSource = function (url) { w3.__es = this; miniAsked.push("GET " + url); };
+      w3.SVGElement.prototype.getBBox = () => ({ x: 0, y: 0, width: 0, height: 0 });
+      w3.SVGSVGElement.prototype.createSVGRect = () => ({});
+    },
+  });
+  await sleep(600);
+  const w3 = dom3.window, d3 = w3.document, app3 = d3.getElementById("app");
+  assert(app3.matches(".tab-map.mini.map-only") && d3.querySelectorAll("#map .ex-icon").length > 0, "/mini shows the map with its extracts");
+  d3.dispatchEvent(new w3.KeyboardEvent("keydown", { key: "m", bubbles: true }));
+  d3.getElementById("tabSettings").click();
+  assert(app3.matches(".tab-map.mini"), "/mini has no other tab and no way out of the mini view");
+  w3.__es.onmessage({ data: JSON.stringify({ type: "game", mode: "regular", raid: { phase: "raid", location: "Woods", scenePath: null, since: 1, trip: 9 } }) });
+  w3.__es.onmessage({ data: JSON.stringify({ type: "config" }) });
+  await sleep(300);
+  assert(miniAsked.length > 5 && miniAsked.every((x) => x.startsWith("GET /mini/")), "/mini only reads, and only from /mini/: " + miniAsked.join(", "));
+  assert(w3.localStorage.getItem("tqm.tab") === JSON.stringify("settings"), "/mini does not change what the full page keeps");
+  assert(!miniErrors.length, "no page errors on /mini " + miniErrors.join());
+  w3.close();
   process.exit();
 })();

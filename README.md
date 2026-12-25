@@ -94,7 +94,12 @@ as not found, type its path.
 3. Settings now shows an address and a key. Open the address on the device and type the
    key. The device keeps the key.
 
-The device can tick tasks and mark steps, but it cannot change the settings. The
+For only the map, open the same address with `/mini` at the end, for example
+`http://192.168.1.5:3001/mini`. It shows the map of your raid with your position, the extracts and
+the task locations, and nothing else. It needs no key: any device in your network can open it, but it
+cannot change anything and does not get your name.
+
+With the key, the device can tick tasks and mark steps, but it cannot change the settings. The
 **New key** button makes a new key, and each device must then type it. The connection is not encrypted, so use this only in a network you
 trust.
 

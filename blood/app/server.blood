@@ -1,15 +1,20 @@
 /// The HTTP server: one for the browser of the PC, and one for the other devices in the home network.
 ///
-/// The first listens on 127.0.0.1 only. The second runs only while "Open on other devices" is on,
-/// and it answers only a device that has the key. They have different ports, so what a request may do
+/// The first listens on 127.0.0.1 only. The second runs only while "Other devices" is on,
+/// and it answers only a device that has the key. The page with only the map (`/mini`) needs no key. They have different ports, so what a request may do
 /// follows from where it came in, not from what it says about itself.
 namespace raidmap
 
 priv const EVENTS: u32 = 1
+priv const MINI_EVENTS: u32 = 2
+/// The first number of the paths that need no key.
+priv const MINI: u32 = 50
 /// The first number of the GET and of the POST paths: each path needs its own.
 priv const READ: u32 = 100
 priv const CHANGE: u32 = 200
 priv fn is_change(route: u32) -> bool { route >= CHANGE && route < CHANGE + 100 }
+
+priv fn is_open(route: u32) -> bool { route == MINI_EVENTS || route >= MINI && route < MINI + 50 }
 
 priv const COOKIE: str = "raidmap_key"
 
@@ -62,8 +67,8 @@ fn respond(r: Reply) -> http.Response {
 }
 
 priv const KEY_PAGE: str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Raid Task Map</title>
-<style>body{background:#15181c;color:#d8dce2;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}form{max-width:300px;padding:20px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin-top:10px;border-radius:6px;border:1px solid #3a4149;background:#20252b;color:inherit}button{background:#3b6ea5;border:0}</style></head>
-<body><form action="/"><b>Raid Task Map</b><div>Type the key from Settings on the PC, in "Open on other devices".</div><input name="key" aria-label="Key" autocomplete="off" autocapitalize="none" autofocus required><button>Open</button></form></body></html>"##
+<style>body{background:#15181c;color:#d8dce2;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}form{max-width:300px;padding:20px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin-top:10px;border-radius:6px;border:1px solid #3a4149;background:#20252b;color:inherit}button{background:#3b6ea5;border:0}a{color:#8ab4e8}</style></head>
+<body><form action="/"><b>Raid Task Map</b><div>Type the key from Settings on the PC, under "Other devices".</div><input name="key" aria-label="Key" autocomplete="off" autocapitalize="none" autofocus required><button>Open</button><p><a href="/mini">Show only the map, without a key</a></p></form></body></html>"##
 
 /// Refuses a request, or answers it when it is about the key. `.None`: go on.
 fn gate(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, req: http.Request) -> Option<http.Response> {
@@ -72,6 +77,7 @@ fn gate(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, req: http.Req
     if remote {
         let (key, on) = desk.with_mutex { c => (c.config.lan_key.clone(), c.config.lan) }
         if !on { return .Some(respond(fault(403, "forbidden"))) }
+        if is_open(req.route_id) { return .None }
         let query = std.text.from_utf8_lossy(req.query())
         if path == "/" && same_key(query_value(query, "key"), key) {
             // the key goes out of the address at once
@@ -92,6 +98,8 @@ fn gate(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, req: http.Req
 priv layer Site(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool): http.Exchange needs { http.SseHub } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/events", EVENTS)?
+        b.add(http.Method.Get, "/mini/events", MINI_EVENTS)?
+        for i in 0..MINI_PATHS.len() { b.add_with_plan(http.Method.Get, MINI_PATHS[i], MINI + i.to_u32(), http.BodyPlan.Worker {})? }
         for i in 0..GET_PATHS.len() { b.add_with_plan(http.Method.Get, GET_PATHS[i], READ + i.to_u32(), http.BodyPlan.Worker {})? }
         for i in 0..POST_PATHS.len() { b.add_with_plan(http.Method.Post, POST_PATHS[i], CHANGE + i.to_u32(), http.BodyPlan.Worker {})? }
     }
@@ -101,8 +109,8 @@ priv layer Site(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool): http
     }
 
     fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if meta.route_id != EVENTS { return http.Outcome.Reply(respond(fault(meta.match_status, "not found"))) }
-        let _ = http.SseHub.subscribe(meta.conn_id, "events")
+        if meta.route_id != EVENTS && meta.route_id != MINI_EVENTS { return http.Outcome.Reply(respond(fault(meta.match_status, "not found"))) }
+        let _ = http.SseHub.subscribe(meta.conn_id, if meta.route_id == EVENTS { "events" } else { "mini" })
         http.Outcome.Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 1_048_576 } }
     }
 }
@@ -131,7 +139,10 @@ priv layer Beat(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool): http
         let from = next.load(std.sync.Ordering.Relaxed)
         let (events, end, stop) = desk.with_mutex { c => (c.events_from(from), c.next_event(), c.stop || remote && (!c.config.lan || c.config.lan_key != key)) }
         next.store(end, std.sync.Ordering.Relaxed)
-        for e in events { let _ = http.SseHub.publish("events", http.SseFrame.data(e.clone())) }
+        for e in events {
+            let _ = http.SseHub.publish("events", http.SseFrame.data(e.clone()))
+            if mini_event(e) is .Some(small) { let _ = http.SseHub.publish("mini", http.SseFrame.data(move small)) }
+        }
         if stop { http.TickAction.Stop } else { http.TickAction.Continue }
     }
 }

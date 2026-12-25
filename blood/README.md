@@ -27,6 +27,8 @@ off at first.
 
 - A device needs the key from the Settings tab once. The browser then keeps it in a cookie. **New key**
   locks out all devices.
+- `/mini` needs no key. That page reads only from `/mini/...`: map, raid, position, ticked tasks and
+  progress, without names, file names or notes. It cannot change anything.
 - The host in the address must be an IP address, so another site cannot reach the server through a name.
 - A device can read everything the page shows and change tasks, steps and story marks. It cannot
   change settings, and it gets no folder paths and no part of a token.

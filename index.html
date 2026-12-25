@@ -182,6 +182,11 @@
   #miniExit { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:4px; padding:0 6px; opacity:0; transition:opacity .15s; }
   #app.mini.tab-map #miniExit { display:block; }
   #app.mini.tab-map:hover #miniExit { opacity:.85; }
+  /* the address /mini: no way out of the mini view, and the credit of the maps stays */
+  #app.map-only.tab-map #miniExit, #app.map-only .leaflet-control-zoom { display:none; }
+  #app.map-only.tab-map .leaflet-control-container { display:block !important; }
+  #miniNote { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:center; align-self:start; margin:8px; padding:4px 10px; border-radius:6px; background:#1d2227; color:var(--danger); font-size:13px; }
+  #app.map-only #miniNote:not(:empty) { display:block; }
   .map-label { color:#ffffffb0; font-weight:600; white-space:nowrap; text-shadow:0 0 3px #000; pointer-events:none; }
   .leaflet-container { background:#0c0e10; font:inherit; }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#1d2227; color:var(--text); }
@@ -551,6 +556,7 @@
     <div class="hint">Automatic shows Scav extracts in a Scav raid and PMC extracts otherwise. If the raid timer shows the wrong side, select PMC or Scav. Extracts that PMCs and Scavs share are shown with every choice except None.</div>
   </div>
   <div id="map"></div>
+  <div id="miniNote" role="status"></div>
   <button type="button" id="miniExit" title="Leave the mini view. Key: M or Esc">⤢</button>
   <div id="mission"><div id="questList"></div></div>
 </div>
@@ -578,14 +584,19 @@ const S = {
   tvToggled: new Set(), // tasks opened or closed by a click in the Tasks view
   status: null, activity: [], dataError: null,
 };
+// The address /mini shows only the map: no tabs, no settings, no changes. It reads from /mini/…, which
+// needs no key and gives less than /api/….
+const MINI = location.pathname.replace(/\/$/, "") === "/mini";
+const API = MINI ? "/mini" : "/api";
+const PREFIX = MINI ? "tqm.mini." : "tqm.";
 const store = {
   // "tqm." is the prefix of the app's first name; it stays so that saved settings are not lost
-  get(k, d) { try { const v = localStorage.getItem("tqm." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("tqm." + k, JSON.stringify(v)); } catch {} },
+  get(k, d) { try { const v = localStorage.getItem(PREFIX + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch {} },
 };
 S.trail = store.get("trail", null) || { trip: null, points: [] };
 
-function setStatus(text, isErr) { const el = $("status"); el.textContent = text; el.title = text; el.classList.toggle("err", !!isErr); layoutHeader(); }
+function setStatus(text, isErr) { const el = $("status"); el.textContent = text; el.title = text; el.classList.toggle("err", !!isErr); if (MINI) $("miniNote").textContent = isErr && (S.lost || S.dataError || !S.cfg) ? text : ""; layoutHeader(); }
 // On the Map tab, use two rows when one row has no room: the first row has the tabs and the raid timer,
 // the second row has the map controls and the status. The status counts as STATUS_MIN wide, because it
 // cuts a longer text: so a new status text never changes the number of rows, and the map does not move.
@@ -740,7 +751,7 @@ async function loadGameData() {
   const m = S.mode;
   setStatus(`Loading ${m} game data from tarkov.dev…`);
   const [mapCfgs, tasks, tasksEn, maps, mapsEn, traders, tradersEn] = await Promise.all([
-    getJSON("/maps.json"),
+    getJSON(MINI ? "/mini/maps.json" : "/maps.json"),
     getJSON(`${JSON_API}/${m}/tasks`), getJSON(`${JSON_API}/${m}/tasks_en`),
     getJSON(`${JSON_API}/${m}/maps`), getJSON(`${JSON_API}/${m}/maps_en`),
     getJSON(`${JSON_API}/${m}/traders`), getJSON(`${JSON_API}/${m}/traders_en`).catch(() => ({ data: {} })),
@@ -788,7 +799,7 @@ async function loadGameData() {
 async function loadProgress(force) {
   try {
     setStatus("Loading progress from TarkovTracker…");
-    const r = await fetch("/api/progress" + (force === true ? "?force=1" : ""), { cache: "no-store" });
+    const r = await fetch(API + "/progress" + (force === true ? "?force=1" : ""), { cache: "no-store" });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error || `${r.status} ${r.statusText}`);
     const stale = r.headers?.get?.("X-Stale") === "1";
@@ -970,6 +981,7 @@ async function questOp(op) {
   const gone = new Set([...(op.removeCustom || []), ...(op.addCustom || [])].map((n) => n.toLowerCase()));
   S.custom = [...S.custom.filter((n) => !gone.has(n.toLowerCase())), ...(op.addCustom || [])];
   renderTasks(); drawQuestMarkers();
+  if (MINI) return;
   try {
     const r = await postJSON("/api/quests", { mode: S.mode, ...op });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `${r.status} ${r.statusText}`);
@@ -996,6 +1008,7 @@ function removeUnknown(id) {
 }
 // The old game logs can show a started task that tarkov.dev does not know. Tick it, so that it is visible.
 async function findUnknownInLogs() {
+  if (MINI) return;
   try {
     const res = await (await postJSON("/api/past-logs", { apply: false })).json();
     const hidden = new Set(store.get("unknownHidden", []));
@@ -1094,7 +1107,8 @@ function onWrites(ev) {
 }
 
 async function loadQuests() {
-  const q = await getJSON("/api/quests");
+  const q = await getJSON(API + "/quests");
+  if (MINI) return useQuests(q.modes[S.mode]);
   // one time: move the ticks that an earlier version kept in this browser
   for (const mode of ["regular", "pve", "pvp-season"]) {
     const add = store.get(`selected.${mode}`, []), addCustom = store.get(`custom.${mode}`, []);
@@ -2067,6 +2081,7 @@ function onEvent(ev) {
   if (ev.type === "writes") return onWrites(ev);
   if (ev.type === "activity") return onActivity(ev);
   if (ev.type === "progress") return S.cfg?.hasToken && loadProgress();
+  if (ev.type === "config" && MINI) return catchUp();
   if (ev.type === "config") return getJSON("/api/config").then(applyConfig);
   if (ev.type === "update") return onUpdate(ev);
   if (ev.type !== "position" || !S.current) return;
@@ -2080,7 +2095,7 @@ function onEvent(ev) {
   setStatus(`Position updated ${new Date().toLocaleTimeString()}`);
 }
 function connectEvents() {
-  const es = new EventSource("/api/events");
+  const es = new EventSource(API + "/events");
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (e) { console.warn(e); } };
   es.onopen = () => { if (S.lost) { S.lost = false; catchUp(); } };
   es.onerror = () => {
@@ -2093,12 +2108,14 @@ function connectEvents() {
 async function catchUp() {
   setStatus("Connected again.");
   try {
-    await applyConfig(await getJSON("/api/config"));
+    const config = await getJSON(API + "/config");
     await loadQuests();
-    const state = await getJSON("/api/state");
+    await applyConfig(config);
+    drawQuestMarkers();
+    const state = await getJSON(API + "/state");
     if (state.game) await applyGame(state.game);
     if (state.position && (state.position.time || 0) > (S.player?.time || 0)) onEvent(state.position);
-    onWrites(await getJSON("/api/writes"));
+    if (!MINI) onWrites(await getJSON("/api/writes"));
   } catch (e) { setStatus(e.message, true); }
 }
 
@@ -2307,6 +2324,7 @@ function fillLan() {
     : !lan.urls.length ? `<span class="bad">This PC has no address in a home network.</span>`
     : `On the device, open <span class="lanAddress">${bare(lan.urls[0])}</span> and type the key <span class="lanAddress">${esc(lan.key)}</span>.`
       + (lan.urls.length > 1 ? `<br>If that address does not answer, try ${lan.urls.slice(1).map(bare).join(" or ")}.` : "")
+      + `<br>For only the map, open <span class="lanAddress">${bare(lan.urls[0])}/mini</span>. It needs no key: any device in your network can see your position and task locations there, but cannot change anything.`
       + `<br>The first time, Windows asks about the firewall: allow private networks. The device can tick tasks and mark steps, but it cannot change the settings.`;
 }
 async function saveSettings() {
@@ -2734,9 +2752,9 @@ async function restartApp() {
 }
 async function boot() {
   try {
-    S.cfg = await getJSON("/api/config");
+    S.cfg = await getJSON(API + "/config");
     fillLan();
-    getJSON("/api/update").then(onUpdate).catch(() => {});
+    if (!MINI) getJSON("/api/update").then(onUpdate).catch(() => {});
   } catch (e) {
     setStatus("Start Raid Task Map and open http://localhost:3000. The page does not work when you open it as a file.", true);
     return;
@@ -2753,7 +2771,7 @@ async function boot() {
   populateTaskSearch();
   await loadQuests().catch((e) => setStatus(`Could not load the task list: ${e.message}`, true));
   findUnknownInLogs();
-  const state =await getJSON("/api/state").catch(() => ({}));
+  const state = await getJSON(API + "/state").catch(() => ({}));
   const startKey = store.get("map", "customs");
   // a position from an earlier raid is probably on a different map
   if (state.position && Date.now() / 1000 - (state.position.time || 0) < 600) S.player = { ...state.position, mapKey: startKey };
@@ -2764,7 +2782,7 @@ async function boot() {
   if ($("app").dataset.tab === "crafts") loadCrafts();
   if ($("app").dataset.tab === "story") loadStory();
   connectEvents();
-  getJSON("/api/writes").then(onWrites).catch(() => {});
+  if (!MINI) getJSON("/api/writes").then(onWrites).catch(() => {});
   setInterval(() => { if (S.cfg.hasToken && document.visibilityState === "visible") loadProgress(); }, POLL_MS);
 }
 
@@ -2824,7 +2842,7 @@ $("addTask").addEventListener("keydown", (e) => { if (e.key === "Enter") addTask
 // Two tabs: the map, and the task list. The map tab has two places for the mission list.
 function setTab(tab) {
   if (tab === "status") tab = "settings";   // the status is part of the Settings tab
-  tab = ["tasks", "settings", "crafts", "story"].includes(tab) ? tab : "map";
+  tab = !MINI && ["tasks", "settings", "crafts", "story"].includes(tab) ? tab : "map";
   if (tab === "settings") loadStatus();
   if (tab === "crafts" && S.booted) loadCrafts();   // at page start, boot() loads them after the game data
   if (tab === "story" && S.booted) loadStory();   // boot() knows the game mode
@@ -2852,7 +2870,7 @@ $("miniBtn").addEventListener("click", () => setMini(true));
 $("miniExit").addEventListener("click", () => setMini(false));
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || "")) return;
-  if ($("app").dataset.tab !== "map") return;
+  if (MINI || $("app").dataset.tab !== "map") return;
   const mini = $("app").classList.contains("mini");
   if (e.key === "m" || e.key === "M") setMini(!mini);
   else if (e.key === "Escape" && mini) setMini(false);
@@ -2862,7 +2880,8 @@ window.addEventListener("resize", () => {   // the mini window keeps the full ma
   if (!$("app").classList.contains("mini") || $("app").dataset.tab !== "map") return;
   clearTimeout(fitTimer); fitTimer = setTimeout(fitMap, 150);
 });
-$("app").classList.toggle("mini", store.get("mini", false));
+$("app").classList.toggle("mini", MINI || store.get("mini", false));
+$("app").classList.toggle("map-only", MINI);
 const VIEWS = [["mission-h", "List ↔"], ["mission-v", "List ↕"], ["mission-off", "List ✕"]];
 function setView(v) {
   const i = Math.max(0, VIEWS.findIndex((x) => x[0] === v));

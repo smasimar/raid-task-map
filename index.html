@@ -549,7 +549,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("tqm." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("tqm." + k, JSON.stringify(v)); } catch {} },
 };
-S.trail = store.get("trail", null) || { raidId: null, points: [] };
+S.trail = store.get("trail", null) || { trip: null, points: [] };
 
 function setStatus(text, isErr) { const el = $("status"); el.textContent = text; el.title = text; el.classList.toggle("err", !!isErr); layoutHeader(); }
 // On the Map tab, use two rows when one row has no room: the first row has the tabs and the raid timer,
@@ -1973,8 +1973,8 @@ function focusPos(p, key) {
   if (m) setTimeout(() => m.openTooltip(), 650);
 }
 
-// The positions from your screenshots in this raid. A transit keeps the raid id, so each map of the raid
-// keeps its own part of the trail. A new raid starts a new trail.
+// The positions from your screenshots in this raid. raid.trip is the start time of the raid's first
+// map: a transit keeps it, so each map of the raid keeps its own part. A new raid starts a new trail.
 const TRAIL_MAX = 200;
 function trailAdd(p) {
   const t = S.trail;
@@ -1984,10 +1984,10 @@ function trailAdd(p) {
   if (t.points.length > TRAIL_MAX) t.points.splice(0, t.points.length - TRAIL_MAX);
   store.set("trail", t);
 }
-function trailRaid(raidId) {
-  if (!raidId || raidId === S.trail.raidId) return;
-  // positions taken before the log gave the raid id belong to this raid
-  S.trail = { raidId, points: S.trail.raidId ? [] : S.trail.points };
+function trailRaid(trip) {
+  if (!trip || trip === S.trail.trip) return;
+  // positions taken before the first known raid belong to this raid
+  S.trail = { trip, points: S.trail.trip || S.trail.raidId ? [] : S.trail.points };   // raidId: saved by an earlier version
   store.set("trail", S.trail);
 }
 function drawTrail(p) {
@@ -2038,7 +2038,7 @@ function onEvent(ev) {
   if (ev.type !== "position" || !S.current) return;
   // the screenshot has no map name, so it is placed on the map you have selected
   S.player = { ...ev, mapKey: S.current.key };
-  trailRaid(S.game?.raid?.raidId);
+  trailRaid(S.game?.raid?.trip);
   trailAdd(S.player);
   drawPlayer(true);
   const floor = floorOf(S.current, ev);
@@ -2061,7 +2061,7 @@ async function applyGame(g) {
   S.game = g;
   const wasIdle = (prev?.raid?.phase || "idle") === "idle";
   const idle = (g.raid?.phase || "idle") === "idle";
-  if (g.raid?.raidId !== prev?.raid?.raidId && g.raid?.raidId) { trailRaid(g.raid.raidId); if (S.current) drawPlayer(false); }
+  if (g.raid?.trip && g.raid.trip !== prev?.raid?.trip) { trailRaid(g.raid.trip); if (S.current) drawPlayer(false); }
   if (g.mode && g.mode !== prev?.mode && S.cfg?.hasToken && !(g.mode in (S.cfg.tokens || {})))
     setStatus(`The game runs in ${MODE_NAMES[g.mode] || g.mode} mode, but there is no TarkovTracker token for that mode. Add one in Settings.`, true);
   if (idle) {

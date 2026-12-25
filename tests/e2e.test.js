@@ -623,10 +623,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   d.getElementById("showTrail").click();
   assert(trailDots() === 2, "the toggle shows the trail again");
   const prevGame = w.eval("JSON.stringify(S.game || null)");
-  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: "r1" } }) });
+  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: null, started: 1000, trip: 1000 } }) });
   await sleep(20);
-  assert(w.eval("S.trail.points.length") === 3, "positions before the raid id belong to that raid");
-  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: "r2" } }) });
+  assert(w.eval("S.trail.points.length") === 3, "positions before the raid is known belong to that raid");
+  w.__es.onmessage({ data: JSON.stringify({ type: "game", raid: { phase: "idle", raidId: null, started: 2000, trip: 2000 } }) });
   await sleep(20);
   assert(w.eval("S.trail.points.length") === 0 && trailDots() === 0, "a new raid starts a new trail");
   w.__es.onmessage({ data: JSON.stringify({ type: "game", ...(JSON.parse(prevGame) || { raid: { phase: "idle" } }) }) });

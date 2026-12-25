@@ -184,7 +184,7 @@ class EntryReader:
 
 def new_raid():
     return {"phase": "idle", "scenePath": None, "location": None, "online": None,
-            "raidId": None, "since": 0.0, "started": None, "side": None, "transits": 0}
+            "raidId": None, "since": 0.0, "started": None, "side": None, "transits": 0, "trip": None}
 
 
 class GameState:
@@ -196,6 +196,9 @@ class GameState:
       starting  the countdown before the raid
       raid      the raid is in progress; raid["started"] is its start time
 
+    raid["trip"] is the start time of the raid's first map, which a transit keeps. It tells one
+    raid from the next: local raids have no raidId, and a transit to an online map gets a new one.
+
     raid["side"] is "pmc" or "scav", or None when the logs do not tell.
     """
 
@@ -203,6 +206,9 @@ class GameState:
         self.mode = None
         self.raid = new_raid()
         self.started_by_id = {}   # raid id -> start time, to keep the timer after a reconnect
+        self.trip_by_id = {}      # raid id -> trip, for the same reason
+        self._last_trip = None    # the trip of the last raid, and of the one before it
+        self._trip_before = None
         self.side_by_id = {}      # raid id -> side, for the same reason
         self.profile_id = None    # the PMC profile, from the profile lines in the menus
         self._status_profile = None   # the profile that is in the raid
@@ -213,6 +219,7 @@ class GameState:
         self._hop_side = None         # the side from the "transit hop" line before a transit
         self._last_side = None        # the side of the last raid, for a transit with no other side data
         self.side_by_transit = {}     # transit raid id -> side of the first map
+        self._trip_kept = False       # the raid in progress took its trip from the raid before
         self._reconnect = False       # a "Transit reconnect" line came before the map that loads
         self._side_before = None      # the side of the raid before the one that is in progress
 
@@ -317,6 +324,12 @@ class GameState:
                 self.started_by_id[r["raidId"]] = r["started"]
             r["side"] = self.side_by_id.get(r["raidId"]) or self._transit_side() or self._side(when)
             r["transits"] = self._transit[1] if self._transit else 0
+            trip = self._last_trip if (self._reconnect or r["transits"]) and self._last_trip else r["started"]
+            if r["raidId"]:
+                trip = self.trip_by_id.setdefault(r["raidId"], trip)
+            r["trip"] = trip
+            self._trip_before, self._last_trip = self._last_trip, trip
+            self._trip_kept = self._reconnect
             if r["raidId"] and r["side"]:
                 self.side_by_id[r["raidId"]] = r["side"]
             if self._transit and self._transit[0] and r["side"] and self._transit[1] == 0:
@@ -340,6 +353,10 @@ class GameState:
                 # the line came after GameStarted (transit to an online map): the raid is a transit
                 # from the raid before, so it has the side of that raid
                 r["transits"] = self._transit[1]
+                if not self._trip_kept and self._trip_before:
+                    r["trip"] = self._last_trip = self._trip_before
+                    if r["raidId"]:
+                        self.trip_by_id[r["raidId"]] = r["trip"]
                 side = self._hop_side or self.side_by_transit.get(self._transit[0]) or self._side_before
                 if side and side != r["side"]:
                     r["side"] = self._last_side = side

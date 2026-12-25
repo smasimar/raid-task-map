@@ -44,7 +44,6 @@
   #status.err { color:var(--danger); }
   #raidTimer { display:none; padding:3px 9px; border:1px solid var(--line); border-radius:6px; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
   #raidTimer.on { display:block; }
-  #about a { color:var(--accent); } #about p { margin:6px 0; }
   #writesNote { display:none; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #writesNote.on { display:block; }
   #writesNote.err { color:var(--danger); overflow:hidden; text-overflow:ellipsis; max-width:320px; }
@@ -195,8 +194,6 @@
   .leaflet-overlay-pane svg.dim-base g.base-layer { opacity:.2; }
   .leaflet-overlay-pane svg.floor-only g { display:none; }
   .leaflet-overlay-pane svg.floor-only g.floor-shown, .leaflet-overlay-pane svg.floor-only g.floor-shown g { display:inline; }
-  #settings { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:18px 24px 40px; }
-  #app:not(.tab-settings) #settings { display:none; }
   #crafts { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:12px 18px 40px; }
   #app:not(.tab-crafts) #crafts { display:none; }
   #craftTop { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:10px; font-size:13px; }
@@ -286,56 +283,15 @@
   .snote { padding:4px 0 4px 56px; font-size:12px; color:var(--muted); font-style:italic; border-top:1px solid var(--line); }
   .sstep .stag.ach { border-color:#3f8fd8; color:#7ab8f0; }
   .sstep .stag.must { border-color:var(--danger); color:var(--danger); }
-  #statusPart, #aboutPart { max-width:860px; }   /* the Settings tab also shows the status of the app */
-  #statusPart { margin-top:8px; }
-  #statCards { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; margin-bottom:16px; }
-  .scard { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
-  .scard .k { font-size:12px; color:var(--muted); }
-  .scard .v { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
-  #settings h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; font-weight:600; }
-  #connRows { border:1px solid var(--line); border-radius:8px; margin-bottom:16px; }
-  .conn { display:flex; align-items:center; gap:10px; padding:7px 12px; border-top:1px solid var(--line); font-size:13px; }
-  .conn:first-child { border-top:0; }
-  .conn .dot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--muted); }
-  .conn .name { width:120px; flex:none; font-weight:600; }
-  .conn .detail { flex:1; min-width:0; color:var(--muted); overflow-wrap:anywhere; }
-  .conn .pbtn { flex:none; }
-  .conn .pill { font-size:11px; padding:1px 8px; border:1px solid var(--line); border-radius:9px; color:var(--muted); white-space:nowrap; }
-  .conn.good .dot { background:var(--pmc); } .conn.good .pill { color:var(--pmc); border-color:var(--pmc); }
-  .conn.wait .dot { background:var(--accent); } .conn.wait .pill { color:var(--accent); border-color:var(--accent); }
-  .conn.fail .dot { background:var(--danger); } .conn.fail .pill { color:var(--danger); border-color:var(--danger); }
-  #activity { border:1px solid var(--line); border-radius:8px; padding:8px 12px; font:12px/1.7 ui-monospace, Consolas, monospace; color:var(--muted); max-height:340px; overflow:auto; }
-  #activity b { color:var(--text); font-weight:400; }
-  #activity .err { color:var(--danger); }
-  #settingsForm { max-width:860px; }
-  /* a phone or laptop in the home network cannot change the settings of the PC */
-  #app.remote .pcOnly, #app:not(.remote) #remoteNote, #app:not(.has-lan) .lanPart { display:none !important; }
-  .lanAddress { display:inline-block; margin:4px 0; padding:2px 8px; border:1px solid var(--line); border-radius:6px; font:14px/1.6 ui-monospace, Consolas, monospace; color:var(--text); user-select:all; }
-  #settings #aboutTitle { padding-top:16px; }
-  #about.sbox { margin-bottom:0; }
+  #app.remote .pcOnly { display:none !important; }   /* another device cannot read the old logs */
   #layersPanel { grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:8px; width:300px; display:none;
     background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px 10px; font-size:13px; }
   #app.tab-map #layersPanel.open { display:block; }
   #layersBtn.on { border-color:var(--accent); color:var(--accent); }
-  .sbox { border:1px solid var(--line); border-radius:8px; padding:2px 14px 12px; margin-bottom:16px; }
-  #about.sbox { padding-top:8px; margin-top:0; }
-  #settings label { display:block; margin:12px 0 3px; color:var(--muted); font-size:12px; }
-  #settings input[type=text], #settings input[type=password] { width:100%; }
   .hint { font-size:12px; color:var(--muted); margin-top:3px; }
   /* the question that comes when GitHub has a newer version */
   #updateBox { position:fixed; top:58px; right:12px; z-index:3000; width:340px; max-width:calc(100vw - 24px); background:var(--panel); border:1px solid var(--accent); border-radius:8px; padding:10px 12px; box-shadow:0 6px 24px #000a; font-size:13px; }
   #updateBox[hidden] { display:none; }
-  #patchNotes { margin-top:10px; font-size:13px; }
-  #patchNotes summary { cursor:pointer; color:var(--muted); }
-  #patchNotes summary:hover { color:var(--text); }
-  #notesList { margin-top:6px; max-height:360px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:4px 10px; }
-  .note { padding:6px 0; border-top:1px solid var(--line); }
-  .note:first-child { border-top:0; }
-  .note .when { color:var(--muted); font-size:12px; margin-right:6px; font-variant-numeric:tabular-nums; }
-  .note .tag { font-size:11px; padding:0 6px; border:1px solid var(--accent); color:var(--accent); border-radius:8px; margin-left:6px; }
-  .note .tag.now { border-color:var(--pmc); color:var(--pmc); }
-  .note .subj { color:var(--text); }
-  .note .body { white-space:pre-wrap; color:var(--muted); font-size:12px; margin-top:2px; }
   #updateBox .msg { color:var(--muted); margin:4px 0 8px; overflow-wrap:anywhere; }
   #updateBox .row { justify-content:flex-end; margin:0; }
   .ok { color:var(--pmc); } .bad { color:var(--danger); }
@@ -367,9 +323,8 @@
     #storyBody { align-items:stretch; gap:8px; }
     #storyNav { position:static; flex-direction:row; overflow-x:auto; }
     .ctile { width:48px; height:48px; flex:none; }
-    #story, #crafts, #settings { padding-left:10px; padding-right:10px; }
+    #story, #crafts { padding-left:10px; padding-right:10px; }
     #crafts { overflow-x:auto; }
-    .conn { flex-wrap:wrap; } .conn .name { width:auto; flex:1; } .conn .detail { order:5; flex:1 1 100%; }
     #app.view-mission-h #mission { max-height:30vh; }
     #app.view-mission-v #questList { width:min(290px, 60vw); }
     #miniExit { opacity:.85; padding:6px 12px; }   /* a finger does not hover */
@@ -387,7 +342,6 @@
       <button id="tabTasks" class="tab" title="Your task list and the task lines of each trader"><svg viewBox="0 0 16 16"><path d="M2 2h3v3H2zM7 2.5h7v2H7zM2 6.5h3v3H2zM7 7h7v2H7zM2 11h3v3H2zM7 11.5h7v2H7z"/></svg>Tasks</button>
       <button id="tabMap" class="tab" title="The map with your mission list"><svg viewBox="0 0 16 16"><path d="M8 1a5 5 0 0 0-5 5c0 3.6 5 9 5 9s5-5.400 5-9a5 5 0 0 0-5-5zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>Map</button>
       <button id="tabCrafts" class="tab" title="The crafts of each hideout station and their profit at flea prices"><svg viewBox="0 0 16 16"><path d="M9.500 1.500l5 5-2 2-1.500-1.500-6.300 6.300a1.400 1.400 0 0 1-2-2L9 5 7.500 3.500z"/></svg>Crafts</button>
-      <button id="tabSettings" class="tab" title="Tokens, folders and options"><svg viewBox="0 0 16 16"><path d="M6.700 1h2.600l.4 1.800 1.300.6 1.600-1 1.800 1.800-1 1.600.6 1.300 1.800.4v2.600l-1.800.4-.6 1.300 1 1.600-1.800 1.800-1.600-1-1.300.6-.4 1.800H6.700l-.4-1.800-1.300-.6-1.600 1-1.800-1.800 1-1.600-.6-1.300L.2 9.300V6.700L2 6.300l.6-1.300-1-1.600 1.800-1.800 1.600 1 1.300-.6zM8 5.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z"/></svg>Settings</button>
     </div>
     </div>
     <div id="maptools" class="maptool">
@@ -430,89 +384,6 @@
       <div id="taskLines"></div>
     </div>
   </aside>
-  <section id="settings">
-  <form id="settingsForm">
-    <p class="hint" id="remoteNote">This device shows the map of the PC. Change the other settings on the PC.</p>
-    <h2>TarkovTracker</h2>
-    <div class="sbox">
-      <div class="pcOnly">
-      <label for="tokenInput">TarkovTracker.org API token</label>
-      <input type="password" id="tokenInput" placeholder="PVP_… or PVE_…  (leave empty to keep the current one)" autocomplete="off">
-      <div class="hint" id="tokenHint"></div>
-      <div class="row" id="modeRow" style="margin-top:6px"><label for="modeSelect" style="margin:0">Game mode</label> <select id="modeSelect" title="While the game is running, the app uses the game's mode"></select></div>
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="writeTT"> Send task progress to TarkovTracker</label>
-      <div class="hint" id="writeHint"></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button type="button" id="refreshBtn">↻ Refresh progress</button>
-        <span class="hint" style="margin:0">Reads your progress from TarkovTracker now. The app also reads it every 2 minutes.</span>
-      </div>
-    </div>
-    <h2 class="pcOnly">Folders</h2>
-    <div class="sbox pcOnly">
-      <label for="shotsInput">EFT screenshots folder</label>
-      <input type="text" id="shotsInput">
-      <div class="hint" id="shotsHint"></div>
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="deleteShots"> Delete each screenshot after reading its position</label>
-      <label for="logsInput">EFT logs folder</label>
-      <input type="text" id="logsInput" placeholder="Leave empty to find it automatically">
-      <div class="hint" id="logsHint"></div>
-    </div>
-    <h2>Automatic actions</h2>
-    <div class="sbox">
-      <label class="row pcOnly" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoTick"> Tick a task when you accept it in the game, and untick it when you complete or fail it</label>
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoMap"> Select the map when a raid loads</label>
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoView"> Open the Map tab when a raid loads, and go back to the Tasks tab after it</label>
-    </div>
-    <h2 class="lanPart">Other devices</h2>
-    <div class="sbox lanPart">
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="lanOn"> Show the map on a phone or laptop in your home network</label>
-      <div class="hint" id="lanHint"></div>
-      <div class="row" id="lanKeyRow" style="margin-top:6px"><button type="button" id="lanNewKey" title="Devices that have the old key must type the new one">New key</button></div>
-    </div>
-    <h2 class="pcOnly">Updates</h2>
-    <div class="sbox pcOnly">
-      <label class="row" style="color:var(--text);font-size:14px"><input type="checkbox" id="autoUpdate"> Look for a new version on GitHub when the app starts</label>
-      <div class="row" style="margin-top:6px">
-        <button type="button" id="checkUpdate">Check for updates</button>
-        <button type="button" id="openGithub" title="github.com/smasimar/raid-task-map">GitHub page ↗</button>
-        <span class="hint" id="updateStatus" style="margin:0"></span>
-      </div>
-      <details id="patchNotes">
-        <summary>Patch notes</summary>
-        <div id="notesList" class="hint">Loading…</div>
-      </details>
-    </div>
-    <div class="row" style="justify-content:flex-end;margin:-4px 0 18px">
-      <span class="hint" id="savedNote"></span>
-      <button type="button" id="cancelSettings" title="Put the saved values back">Cancel</button>
-      <button type="submit" id="saveSettings">Save</button>
-    </div>
-  </form>
-  <div id="statusPart">
-    <h2>Status</h2>
-    <div id="statCards"></div>
-    <h2>Connections</h2>
-    <div id="connRows"></div>
-    <div class="row" style="margin-bottom:6px">
-      <h2 style="margin:0">Activity</h2>
-      <span style="margin-left:auto"></span>
-      <button type="button" id="copyActivity" title="Copy the activity lines">Copy</button>
-      <button type="button" class="pcOnly" id="openLogs" title="Open the game's Logs folder in Windows Explorer">Open logs folder</button>
-    </div>
-    <div id="activity"></div>
-  </div>
-  <div id="aboutPart">
-    <h2 id="aboutTitle">About, credits and licenses</h2>
-    <div class="sbox hint" id="about">
-      <p><b>Raid Task Map</b> is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GNU General Public License, version 3</a>. It comes with no warranty.</p>
-      <p>Maps: <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a> and their authors (Shebuka and others), <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>. Their license does not allow commercial use or use in cheat software.<br>
-      Game data: the tarkov.dev API. Task progress: <a href="https://tarkovtracker.org" target="_blank" rel="noopener">TarkovTracker.org</a>.<br>
-      Game log reading is ported from <a href="https://github.com/the-hideout/TarkovMonitor" target="_blank" rel="noopener">TarkovMonitor</a> (GPL-3.0). Map library: <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a> (BSD 2-Clause).</p>
-      <p>Not affiliated with or approved by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited. This app reads only the game's log files and the names of your screenshots. The game's license agreement does not give permission for tools that do this; use the app at your own risk.</p>
-    </div>
-  </div>
-  </section>
   <section id="crafts">
     <div id="craftTop">
       <input type="text" id="craftSearch" placeholder="Search crafts…">
@@ -582,13 +453,14 @@ const S = {
   game: null, raidAutoKey: null, viewAuto: false,
   sel: new Set(), custom: [],
   tvToggled: new Set(), // tasks opened or closed by a click in the Tasks view
-  status: null, activity: [], dataError: null,
+  dataError: null,
 };
-// The address /mini shows only the map: no tabs, no settings, no changes. It reads from /mini/…, which
+// The address /mini shows only the map: no tabs, no changes. It reads from /mini/…, which
 // needs no key and gives less than /api/….
 const MINI = location.pathname.replace(/\/$/, "") === "/mini";
 const API = MINI ? "/mini" : "/api";
 const PREFIX = MINI ? "tqm.mini." : "tqm.";
+const APP = "the Raid Task Map window on the PC";   // it has the settings
 const store = {
   // "tqm." is the prefix of the app's first name; it stays so that saved settings are not lost
   get(k, d) { try { const v = localStorage.getItem(PREFIX + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -796,10 +668,10 @@ async function loadGameData() {
   S.mapCfgs.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
-async function loadProgress(force) {
+async function loadProgress() {
   try {
     setStatus("Loading progress from TarkovTracker…");
-    const r = await fetch(API + "/progress" + (force === true ? "?force=1" : ""), { cache: "no-store" });
+    const r = await fetch(API + "/progress", { cache: "no-store" });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error || `${r.status} ${r.statusText}`);
     const stale = r.headers?.get?.("X-Stale") === "1";
@@ -1023,9 +895,9 @@ const canWrite = () => !!(S.cfg?.hasToken && S.cfg.writeTT && S.cfg.canWrite !==
 // false, with the reason in the status line, when progress cannot be changed
 function writeReady() {
   if (canWrite()) return true;
-  setStatus(!S.cfg?.hasToken ? "Add a TarkovTracker token in Settings to change progress."
-    : !S.cfg.writeTT ? 'To change progress, tick "Send task progress to TarkovTracker" in Settings.'
-    : 'The TarkovTracker token has no "Write progress" permission. Create a new token and paste it in Settings.', true);
+  setStatus(!S.cfg?.hasToken ? `Add a TarkovTracker token in ${APP} to change progress.`
+    : !S.cfg.writeTT ? `To change progress, tick "Send task progress to TarkovTracker" in ${APP}.`
+    : `The TarkovTracker token has no "Write progress" permission. Create a new token and paste it in ${APP}.`, true);
   return false;
 }
 async function sendProgress(kind, body) {
@@ -1180,7 +1052,7 @@ function renderProfile(error) {
   const p = S.progress, box = $("profileBox");
   if (!p) {
     box.innerHTML = `<span class="${error ? "bad" : "muted"}">${esc(error || "Progress not loaded yet")}</span>` +
-      (S.cfg && !S.cfg.hasToken ? ` <span class="hint">Open <b>Settings</b> and paste your TarkovTracker.org token.</span>` : "");
+      (S.cfg && !S.cfg.hasToken ? ` <span class="hint">Paste your TarkovTracker.org token in ${APP}.</span>` : "");
     return;
   }
   const level = canWrite()
@@ -2070,7 +1942,8 @@ function drawPlayer(pan) {
   S.playerMarker = L.marker(pos(p), { icon: L.divIcon({ className: "", html, iconSize: [30, 30], iconAnchor: [15, 15] }), zIndexOffset: 3000, interactive: true, title: "You" })
     .bindPopup(`<b>Your position</b><div class="muted">${esc(p.filename || "")}</div><div class="muted">x ${p.x.toFixed(1)} · y ${p.y.toFixed(1)} · z ${p.z.toFixed(1)}</div>`)
     .addTo(S.layers.player);
-  if (pan) S.lmap.panTo(pos(p), { animate: true });
+  // when the full map is in view, it stays there
+  if (pan && !S.lmap.getBounds().contains(getBounds(S.current.bounds))) S.lmap.panTo(pos(p), { animate: true });
 }
 
 // ------------------------------------------------------------------ live events from the local helper
@@ -2079,7 +1952,7 @@ function onEvent(ev) {
   if (ev.type === "quests") return onQuests(ev);
   if (ev.type === "story") return onStory(ev);
   if (ev.type === "writes") return onWrites(ev);
-  if (ev.type === "activity") return onActivity(ev);
+  if (ev.type === "data") return onNewData(ev.what);
   if (ev.type === "progress") return S.cfg?.hasToken && loadProgress();
   if (ev.type === "config" && MINI) return catchUp();
   if (ev.type === "config") return getJSON("/api/config").then(applyConfig);
@@ -2131,7 +2004,7 @@ async function applyGame(g) {
   const idle = (g.raid?.phase || "idle") === "idle";
   if (g.raid?.trip && g.raid.trip !== prev?.raid?.trip) { trailRaid(g.raid.trip); if (S.current) drawPlayer(false); }
   if (g.mode && g.mode !== prev?.mode && S.cfg?.hasToken && !(g.mode in (S.cfg.tokens || {})))
-    setStatus(`The game runs in ${MODE_NAMES[g.mode] || g.mode} mode, but there is no TarkovTracker token for that mode. Add one in Settings.`, true);
+    setStatus(`The game runs in ${MODE_NAMES[g.mode] || g.mode} mode, but there is no TarkovTracker token for that mode. Add one in ${APP}.`, true);
   if (idle) {
     S.raidAutoKey = null;
     // wait a moment before going back to the Tasks tab: at a transit the raid ends for a few seconds
@@ -2144,13 +2017,13 @@ async function applyGame(g) {
     clearTimeout(S.backTimer);
     // at raid start: open the Map tab, and mark it to go back to Tasks after the raid; also when the
     // Map tab is open already (a reload opens the last tab). A click on a tab during the raid cancels it.
-    if (wasIdle && store.get("autoView", true)) {
+    if (wasIdle && S.cfg?.autoView !== false) {
       if ($("app").dataset.tab === "tasks") setTab("map");
       if ($("app").dataset.tab === "map") S.viewAuto = true;
     }
     const { mc } = raidMap(g.raid);
     // once for each raid, so you can still look at a different map during the raid
-    if (mc && store.get("autoMap", true) && S.raidAutoKey !== mc.key) {
+    if (mc && S.cfg?.autoMap !== false && S.raidAutoKey !== mc.key) {
       S.raidAutoKey = mc.key;
       if (S.current?.key !== mc.key) await showMap(mc.key);
     }
@@ -2179,173 +2052,18 @@ function updateRaidTimer() {
 }
 setInterval(updateRaidTimer, 1000);
 
-// ------------------------------------------------------------------ Status tab
-const hhmmss = (sec) => (sec ? new Date(sec * 1000).toLocaleTimeString() : "");
-function activityLine(a) {
-  let text = a.text;
-  if (a.taskId) { const task = S.tasksById.get(a.taskId); text = `${a.status || ""}: ${task ? taskName(task) : unknownName(a.taskId)}`; }
-  if (a.raid && a.raid.phase !== "idle") {
-    const { api, mc } = raidMap(a.raid);
-    const name = mc ? mc.displayName : api ? t(S.mapsEn, api.name, api.normalizedName) : "";
-    const side = { pmc: " · PMC", scav: " · Scav" }[a.raid.side] || "";
-    if (name) text = { loading: `loading ${name}`, starting: `raid starts on ${name}`, raid: `raid started on ${name}${side}` }[a.raid.phase] || text;
-  }
-  return `${hhmmss(a.time)} ${a.kind} ${text}`;
-}
-function renderActivity() {
-  const box = $("activity");
-  if (!box) return;
-  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
-  box.innerHTML = S.activity.length
-    ? S.activity.map((a) => { const [time, kind, ...rest] = activityLine(a).split(" "); return `<div class="${a.err ? "err" : ""}">${esc(time)} <b>${esc(kind)}</b> ${esc(rest.join(" "))}</div>`; }).join("")
-    : `<div>Nothing yet.</div>`;
-  if (atEnd) box.scrollTop = box.scrollHeight;
-}
-function renderStatus() {
-  const st = S.status;
-  if (!st) return;
-  const card = (k, v) => `<div class="scard"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
-  const left = st.writes?.remaining;
-  $("statCards").innerHTML = card("Game mode", MODE_NAMES[st.game?.mode] || MODE_NAMES[st.mode] || "Not known")
-    + card("Log lines read", (st.logLines || 0).toLocaleString())
-    + card("Changes waiting", String(st.writes?.pending ?? 0))
-    + card("Writes left today", left === null || left === undefined ? "Not known" : String(left));
-  const row = (cls, name, detail, pill, button = "") => `<div class="conn ${cls}"><span class="dot"></span><span class="name">${esc(name)}</span><span class="detail">${esc(detail)}</span>${button}<span class="pill">${esc(pill)}</span></div>`;
-  const rows = [];
-  // TarkovTracker
-  if (!st.hasToken) rows.push(row("", "TarkovTracker", "No token. Add one under TarkovTracker above.", "No token"));
-  else if (st.trackerOk === false) rows.push(row("fail", "TarkovTracker", `Last try ${hhmmss(st.trackerTime)}: ${st.trackerError || "no answer"}`, "Not reachable"));
-  else {
-    const rights = st.canWrite === true ? "read and write" : st.canWrite === false ? "read only" : "read";
-    const sending = st.writeTT ? (st.writes?.error ? ` · ${st.writes.error}` : "") : " · sending is off";
-    rows.push(row(st.writes?.error && st.writeTT ? "wait" : st.trackerOk ? "good" : "", "TarkovTracker",
-      `${MODE_NAMES[st.mode] || st.mode} token · ${rights}${sending}${st.trackerTime ? " · last read " + hhmmss(st.trackerTime) : ""}`, st.trackerOk ? "Connected" : "Not read yet"));
-  }
-  // game data, which this page loads itself
-  rows.push(S.dataError ? row("fail", "Game data", `tarkov.dev: ${S.dataError}`, "Not loaded")
-    : row(S.tasks.length ? "good" : "", "Game data", `tarkov.dev · ${S.tasks.length} tasks · ${S.mapCfgs.length} maps`, S.tasks.length ? "Loaded" : "Loading"));
-  // flea prices for the Crafts tab, which the app saves for some hours
-  const f = st.flea || {}, hm = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const fbtn = `<button type="button" id="fleaRefresh" class="pbtn" title="Download the crafts and the flea prices again"${f.busy ? " disabled" : ""}>↻ Download now</button>`;
-  const fage = f.fetched ? st.now - f.fetched : null;
-  const fdetail = f.fetched ? `tarkov.dev · ${MODE_NAMES[st.mode] || st.mode} · ${f.items} items, ${f.crafts} crafts · loaded ${hm(f.fetched)}`
-    + (fage < f.maxAge ? ` · new download after ${hm(f.fetched + f.maxAge)}` : " · new download when you open the Crafts tab") : "Loads when you open the Crafts tab";
-  rows.push(f.busy ? row("wait", "Flea prices", fdetail, "Downloading", fbtn)
-    : f.error ? row(f.fetched ? "wait" : "fail", "Flea prices", `${f.fetched ? fdetail + " · " : ""}last try ${hhmmss(f.errorTime)}: ${f.error}`, f.fetched ? "Old prices" : "Not loaded", fbtn)
-    : row(f.fetched ? "good" : "", "Flea prices", fdetail, f.fetched ? (fage < f.maxAge ? "Saved" : "Old") : "Not loaded", fbtn));
-  // story chapters for the Story tab, which the app saves for a day
-  const g = st.story || {};
-  const gbtn = `<button type="button" id="storyRefresh" class="pbtn" title="Download the story chapters again"${g.busy ? " disabled" : ""}>↻ Download now</button>`;
-  const gage = g.fetched ? st.now - g.fetched : null;
-  const gdetail = g.fetched ? `TarkovTracker.org · ${g.chapters} chapters, ${g.steps} steps · loaded ${hm(g.fetched)}`
-    + (gage < g.maxAge ? "" : " · new download when you open the Story tab") : "Loads when you open the Story tab";
-  rows.push(g.busy ? row("wait", "Story chapters", gdetail, "Downloading", gbtn)
-    : g.error ? row(g.fetched ? "wait" : "fail", "Story chapters", `${g.fetched ? gdetail + " · " : ""}last try ${hhmmss(g.errorTime)}: ${g.error}`, g.fetched ? "Old data" : "Not loaded", gbtn)
-    : row(g.fetched ? "good" : "", "Story chapters", gdetail, g.fetched ? (gage < g.maxAge ? "Saved" : "Old") : "Not loaded", gbtn));
-  // game logs
-  rows.push(st.logsFound ? row("good", "Game logs", `${st.session} · ${st.logFiles} file${st.logFiles === 1 ? "" : "s"}`, "Reading")
-    : row("fail", "Game logs", st.logsDir ? `No session folder in ${st.logsDir}` : "The game's Logs folder was not found. Type its path under Folders above.", "Not found"));
-  // screenshots
-  rows.push(!st.shotsFound ? row("fail", "Screenshots", "The screenshots folder was not found. Type its path under Folders above.", "Not found")
-    : row(st.shotTime ? "good" : "wait", "Screenshots", st.shotTime ? `Last position ${hhmmss(st.shotTime)}` : "No position yet. Press your screenshot key in a raid.", st.shotTime ? "Watching" : "Waiting"));
-  // the game: a raid in progress, or a new log line in the last 5 minutes
-  const raid = st.game?.raid, inRaid = raid && raid.phase !== "idle";
-  const quiet = st.logSeen ? Math.max(0, Math.round((st.now - st.logSeen) / 60)) : null;
-  if (inRaid) rows.push(row("good", "Game", $("raidTimer").textContent || "In a raid", "In a raid"));
-  else if (quiet !== null && quiet < 5) rows.push(row("good", "Game", `Last log line ${hhmmss(st.logSeen)}`, "Running"));
-  else rows.push(row("", "Game", quiet === null ? "No log line yet" : `No log line for ${quiet} minutes`, "Not running"));
-  $("connRows").innerHTML = rows.join("");
-}
-$("connRows").addEventListener("click", async (e) => {
-  const load = { fleaRefresh: loadCrafts, storyRefresh: loadStory }[e.target.id];
-  if (!load) return;
-  e.target.disabled = true;
-  const done = load(true);
-  setTimeout(loadStatus, 300);   // shows "Downloading"
-  await done;
-  loadStatus();
-});
-async function loadStatus() {
-  try {
-    S.status = await getJSON("/api/status");
-    S.activity = S.status.activity || [];
-    renderStatus(); renderActivity();
-  } catch (e) {
-    $("connRows").innerHTML = `<div class="conn fail"><span class="dot"></span><span class="name">App</span><span class="detail">${esc(e.message)}</span><span class="pill">No answer</span></div>`;
-  }
-}
-function onActivity(ev) {
-  S.activity.push(ev);
-  if (S.activity.length > 200) S.activity.shift();
-  if ($("app").dataset.tab === "settings") renderActivity();
-}
-// the counters change without an event, so the open Settings tab asks again every 2 seconds
-setInterval(() => { if ($("app").dataset.tab === "settings" && document.visibilityState === "visible") loadStatus(); }, 2000);
-
 // ------------------------------------------------------------------ settings
-function fillSettings() {
-  const c = S.cfg;
-  $("tokenInput").value = "";
-  const modes = Object.keys(c.tokens || {});
-  $("tokenHint").innerHTML = modes.length
-    ? `<span class="ok">Saved: ${modes.map((m) => `${MODE_NAMES[m] || m} (${esc(c.tokens[m])})`).join(" · ")}</span>. Paste a token for a different mode to add it; each mode has its own token.`
-    : `<span class="bad">No token saved yet.</span> Create one on tarkovtracker.org → Settings → API Tokens.`;
-  $("modeRow").style.display = modes.length > 1 ? "" : "none";
-  $("modeSelect").innerHTML = modes.map((m) => `<option value="${m}">${MODE_NAMES[m] || m}</option>`).join("");
-  $("modeSelect").value = c.gameMode;
-  $("writeTT").checked = !!c.writeTT;
-  $("writeHint").innerHTML = c.writeTT && c.canWrite === false
-    ? `<span class="bad">The ${MODE_NAMES[c.gameMode] || c.gameMode} token has no write permission.</span> Create a token with "Write progress" on tarkovtracker.org.`
-    : `Sends the tasks you complete or fail in the game, and the steps you mark by hand. The token needs the "Write progress" permission.`;
-  $("shotsInput").value = c.screenshotsDir || "";
-  $("shotsHint").innerHTML = c.screenshotsDirExists ? `<span class="ok">Folder found.</span> Bind a screenshot key in EFT (Settings → Controls).` : `<span class="bad">Folder not found.</span> It is usually Documents\\Escape From Tarkov\\Screenshots.`;
-  $("deleteShots").checked = !!c.deleteScreenshots;
-  $("logsInput").value = c.logsDir || "";
-  $("logsHint").innerHTML = c.logsDirExists ? `<span class="ok">Reading ${esc(c.logsDirActive)}</span>` : `<span class="bad">Game logs not found.</span> Type the path of the Logs folder in the game folder.`;
-  $("autoTick").checked = c.autoTick !== false;
-  $("autoUpdate").checked = c.autoUpdate !== false;
-  S.lanShown = null;
-  fillLan();
-  $("autoMap").checked = store.get("autoMap", true);
-  $("autoView").checked = store.get("autoView", true);
-}
-// The part about other devices. Only the browser on the PC has it.
-function fillLan() {
-  const lan = S.cfg?.lan;
-  $("app").classList.toggle("remote", !!S.cfg?.remote);
-  $("app").classList.toggle("has-lan", !!lan);
-  if (!lan) return;
-  if (S.lanShown !== lan.on) { $("lanOn").checked = lan.on; S.lanShown = lan.on; }   // an event does not undo a click that is not saved
-  $("lanKeyRow").style.display = lan.on ? "" : "none";
-  const bare = (u) => esc(u.replace(/\/$/, ""));
-  $("lanHint").innerHTML = !lan.on ? "Off: only this PC can open the page. On: a device in your network can open it too, with a key."
-    : lan.error ? `<span class="bad">Not open: ${esc(lan.error)}</span>`
-    : !lan.open ? "Opening…"
-    : !lan.urls.length ? `<span class="bad">This PC has no address in a home network.</span>`
-    : `On the device, open <span class="lanAddress">${bare(lan.urls[0])}</span> and type the key <span class="lanAddress">${esc(lan.key)}</span>.`
-      + (lan.urls.length > 1 ? `<br>If that address does not answer, try ${lan.urls.slice(1).map(bare).join(" or ")}.` : "")
-      + `<br>For only the map, open <span class="lanAddress">${bare(lan.urls[0])}/mini</span>. It needs no key: any device in your network can see your position and task locations there, but cannot change anything.`
-      + `<br>The first time, Windows asks about the firewall: allow private networks. The device can tick tasks and mark steps, but it cannot change the settings.`;
-}
-async function saveSettings() {
-  if (S.cfg?.remote) { store.set("autoMap", $("autoMap").checked); store.set("autoView", $("autoView").checked); return; }
-  const body = { screenshotsDir: $("shotsInput").value, deleteScreenshots: $("deleteShots").checked, logsDir: $("logsInput").value, autoTick: $("autoTick").checked, autoUpdate: $("autoUpdate").checked };
-  store.set("autoMap", $("autoMap").checked);
-  store.set("autoView", $("autoView").checked);
-  const tok = $("tokenInput").value.trim();
-  if (tok) body.token = tok;
-  body.writeTT = $("writeTT").checked;
-  if ($("modeSelect").value) body.mode = $("modeSelect").value;
-  if (S.cfg?.lan) body.lan = $("lanOn").checked;
-  const r = await postJSON("/api/config", body);
-  await applyConfig(await r.json());
+// The settings are in the window of the app. This runs when they change.
+// New prices or chapters, which the window downloaded
+function onNewData(what) {
+  if (what === "crafts") { S.craftData = null; if ($("app").dataset.tab === "crafts") loadCrafts(); }
+  if (what === "story") { S.storyData = null; if ($("app").dataset.tab === "story") loadStory(); }
 }
 async function applyConfig(cfg) {
   const prevMode = S.mode;
   S.cfg = cfg;
   S.mode = cfg.gameMode;
   S.progressJson = null;
-  fillLan();
   if (S.mode !== prevMode) { await loadGameData(); await loadQuests(); populateMapSelect(); populateTaskSearch(); await showMap(S.current?.key); if ($("app").dataset.tab === "crafts") loadCrafts(); if ($("app").dataset.tab === "story") loadStory(); }
   if (S.cfg.hasToken) await loadProgress(); else renderTasks();
 }
@@ -2354,14 +2072,14 @@ async function applyConfig(cfg) {
 // The story chapters come from TarkovTracker.org through the local server, which saves them for a
 // day and finds the wiki section of each step. The game logs do not show story progress,
 // so you tick the steps here. The server keeps the ticks of each game mode in state.json.
-async function loadStory(force) {
+async function loadStory() {
   const m = S.mode;
-  if (!m || (S.storyData?.mode === m && !force)) return renderStory();
+  if (!m || (S.storyData?.mode === m)) return renderStory();
   if (S.storyLoading === m) return;
   S.storyLoading = m;
   $("storyList").innerHTML = '<p class="muted">Loading the story chapters from TarkovTracker.org…</p>';
   try {
-    const d = await getJSON(`/api/story?mode=${encodeURIComponent(m)}${force ? "&force=1" : ""}`);
+    const d = await getJSON(`/api/story?mode=${encodeURIComponent(m)}`);
     if (S.mode !== m) return;
     S.storyData = d;
     S.storyDone = new Set(d.done || []);
@@ -2553,15 +2271,15 @@ $("storyList").addEventListener("click", (e) => {
 const ROUBLES = "5449016a4bdc2d6f028b456f";
 // The local server downloads the files, keeps only the prices of the craft items, and saves the
 // result for 8 hours, so a reload of the page does not download them again. The
-// Flea prices row of the Settings tab shows the saved data and can start a new download.
-async function loadCrafts(force) {
+// Status tab of the app window can start a new download.
+async function loadCrafts() {
   const m = S.mode;
-  if (!m || (S.craftData?.mode === m && !force)) return renderCrafts();
+  if (!m || (S.craftData?.mode === m)) return renderCrafts();
   if (S.craftLoading === m) return;
   S.craftLoading = m;
   $("craftList").innerHTML = '<p class="muted">Loading the crafts and the prices from tarkov.dev…</p>';
   try {
-    const d = await getJSON(`/api/crafts?mode=${encodeURIComponent(m)}${force ? "&force=1" : ""}`);
+    const d = await getJSON(`/api/crafts?mode=${encodeURIComponent(m)}`);
     if (S.mode !== m) return;
     S.craftData = { ...d, prices: new Map(Object.entries(d.prices || {})) };
   } catch (e) {
@@ -2688,8 +2406,8 @@ function populateMapSelect() {
 
 // ------------------------------------------------------------------ boot
 // ------------------------------------------------------------------ updates from GitHub
-// The helper looks for a newer version when it starts (if Settings allow it) or when you click
-// "Check for updates". The page asks before it installs anything.
+// The helper looks for a newer version when it starts (if the settings allow it) or when you click
+// "Check for updates" in its window. The page and the window ask before they install anything.
 function onUpdate(st) {
   if (!st || !st.state) return;
   const before = S.update;
@@ -2715,29 +2433,6 @@ function onUpdate(st) {
     $("updLater").onclick = () => { S.updateAsked = false; box.hidden = true; };
   }
   box.hidden = !(ask || st.state === "updating" || st.state === "updated" || (st.state === "error" && S.updateAsked));
-  const line = {
-    idle: "", checking: "Looking for a new version…", current: "You have the newest version.",
-    available: "Version " + st.remote + " is available.", updating: "Updating…",
-    updated: "The update is installed. Start the app again.", error: st.error || "Could not check for updates.",
-  }[st.state] ?? "";
-  $("updateStatus").innerHTML = `Version ${esc(st.local)}${line ? ` · ${st.state === "error" ? `<span class="bad">${esc(line)}</span>` : esc(line)}` : ""}`;
-}
-// patch notes: the newest releases on GitHub, loaded when the list is opened
-async function loadNotes() {
-  const box = $("notesList");
-  box.textContent = "Loading…";
-  try {
-    const r = await fetch("/api/update/notes", { cache: "no-store" });
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.error || r.status);
-    const seen = body.notes.findIndex((n) => n.installed);
-    box.innerHTML = body.notes.map((n, i) => `<div class="note"><span class="when">${esc((n.date || "").slice(0, 10))}</span><span class="subj">${esc(n.subject)}</span>`
-      + (n.installed === false ? `<span class="tag" title="Not installed yet">new</span>` : i === seen ? `<span class="tag now" title="The version you have">installed</span>` : "")
-      + (n.body ? `<div class="body">${esc(n.body)}</div>` : "") + `</div>`).join("") || "No releases found.";
-    S.notesLoaded = true;
-  } catch (e) {
-    box.innerHTML = `<span class="bad">${esc(e.message)}</span>`;
-  }
 }
 async function restartApp() {
   $("updateBox").innerHTML = `<b>Restarting…</b><div class="msg">The page loads again when the app is back.</div>`;
@@ -2753,7 +2448,7 @@ async function restartApp() {
 async function boot() {
   try {
     S.cfg = await getJSON(API + "/config");
-    fillLan();
+    $("app").classList.toggle("remote", !!S.cfg.remote);
     if (!MINI) getJSON("/api/update").then(onUpdate).catch(() => {});
   } catch (e) {
     setStatus("Start Raid Task Map and open http://localhost:3000. The page does not work when you open it as a file.", true);
@@ -2777,7 +2472,7 @@ async function boot() {
   if (state.position && Date.now() / 1000 - (state.position.time || 0) < 600) S.player = { ...state.position, mapKey: startKey };
   await showMap(startKey);
   if (state.game) await applyGame(state.game);
-  if (S.cfg.hasToken) await loadProgress(); else { renderProfile(); renderTasks(); setStatus("Add your TarkovTracker token in Settings.", true); setTab("settings"); }
+  if (S.cfg.hasToken) await loadProgress(); else { renderProfile(); renderTasks(); setStatus(`Add your TarkovTracker token in ${APP}.`, true); }
   S.booted = true;
   if ($("app").dataset.tab === "crafts") loadCrafts();
   if ($("app").dataset.tab === "story") loadStory();
@@ -2807,7 +2502,6 @@ $("styleBtn").addEventListener("click", async () => {
 $("floorSelect").addEventListener("change", (e) => showFloor(Number(e.target.value)));
 $("floorDown").addEventListener("click", () => floorStep(-1));
 $("floorUp").addEventListener("click", () => floorStep(1));
-$("refreshBtn").addEventListener("click", () => loadProgress(true));
 $("resetViewBtn").addEventListener("click", () => { if (S.lmap && S.current) S.lmap.fitBounds(getBounds(S.current.bounds)); });
 $("showQuests").checked = store.get("showQuests", true);
 $("showQuests").addEventListener("change", () => { store.set("showQuests", $("showQuests").checked); drawQuestMarkers(); });
@@ -2841,21 +2535,17 @@ $("pastLogsBtn").addEventListener("click", readPastLogs);
 $("addTask").addEventListener("keydown", (e) => { if (e.key === "Enter") addTaskByName(); });
 // Two tabs: the map, and the task list. The map tab has two places for the mission list.
 function setTab(tab) {
-  if (tab === "status") tab = "settings";   // the status is part of the Settings tab
-  tab = !MINI && ["tasks", "settings", "crafts", "story"].includes(tab) ? tab : "map";
-  if (tab === "settings") loadStatus();
+  tab = !MINI && ["tasks", "crafts", "story"].includes(tab) ? tab : "map";
   if (tab === "crafts" && S.booted) loadCrafts();   // at page start, boot() loads them after the game data
   if (tab === "story" && S.booted) loadStory();   // boot() knows the game mode
-  if (tab === "settings" && S.cfg) { fillSettings(); $("savedNote").textContent = ""; }
-  $("app").classList.remove("tab-map", "tab-tasks", "tab-settings", "tab-crafts", "tab-story");
+  $("app").classList.remove("tab-map", "tab-tasks", "tab-crafts", "tab-story");
   $("app").classList.add("tab-" + tab);
   $("app").dataset.tab = tab;
   $("tabMap").classList.toggle("on", tab === "map");
   $("tabTasks").classList.toggle("on", tab === "tasks");
-  $("tabSettings").classList.toggle("on", tab === "settings");
   $("tabCrafts").classList.toggle("on", tab === "crafts");
   $("tabStory").classList.toggle("on", tab === "story");
-  if (tab !== "settings") store.set("tab", tab); // a reload opens the same tab, but not Settings
+  store.set("tab", tab); // a reload opens the same tab
   layoutHeader();
   setTimeout(() => S.lmap?.invalidateSize(), 50);
 }
@@ -2897,29 +2587,9 @@ setTab(store.get("tab", "tasks"));
 // a tab that you select by hand stays after the raid
 $("tabMap").addEventListener("click", () => { S.viewAuto = false; setTab("map"); });
 $("tabTasks").addEventListener("click", () => { S.viewAuto = false; setTab("tasks"); });
-$("tabSettings").addEventListener("click", () => setTab("settings"));
 $("tabCrafts").addEventListener("click", () => { S.viewAuto = false; setTab("crafts"); });
 $("tabStory").addEventListener("click", () => { S.viewAuto = false; setTab("story"); });
 $("layersBtn").addEventListener("click", () => { const open = $("layersPanel").classList.toggle("open"); $("layersBtn").classList.toggle("on", open); });
-$("copyActivity").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(S.activity.map(activityLine).join("\n")); setStatus("Activity lines copied."); }
-  catch { setStatus("Could not copy. Select the lines and copy them by hand.", true); }
-});
-$("openLogs").addEventListener("click", async () => {
-  const r = await postJSON("/api/open-logs", {});
-  if (!r.ok) setStatus((await r.json().catch(() => ({}))).error || "Could not open the folder.", true);
-});
-$("settingsForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  await saveSettings();
-  fillSettings();
-  $("savedNote").textContent = "Saved.";
-});
-$("openGithub").addEventListener("click", () => window.open("https://github.com/smasimar/raid-task-map", "_blank", "noopener"));
-$("patchNotes").addEventListener("toggle", () => { if ($("patchNotes").open && !S.notesLoaded) loadNotes(); });
-$("checkUpdate").addEventListener("click", () => { S.updateDismissed = null; postJSON("/api/update/check", {}).then((r) => r.json()).then(onUpdate).catch(() => {}); });
-$("lanNewKey").addEventListener("click", async () => { await applyConfig(await (await postJSON("/api/config", { newLanKey: true })).json()); });
-$("cancelSettings").addEventListener("click", () => { fillSettings(); $("savedNote").textContent = ""; });
 $("viewBtn").addEventListener("click", () => setView(VIEWS[(VIEWS.findIndex((x) => x[0] === $("app").dataset.view) + 1) % VIEWS.length][0]));
 boot();
 </script>

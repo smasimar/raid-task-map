@@ -1,11 +1,13 @@
-# The server
+# The app
 
-`app` is the server of Raid Task Map, written in Blood. The build makes one `.exe` that also contains
+`app` is Raid Task Map: a window with the settings and a server for the page, written in Blood. The build makes one `.exe` that also contains
 the page, `index.html`.
 
 | File in `app` | Does |
 |---|---|
 | `run.blood` | Options, start, restart after an update |
+| `window.blood`, `panel.blood` | The window: what it shows, and what a click changes |
+| `settings.blood` | Saves the settings; downloads that the window starts |
 | `server.blood` | HTTP server, live events, access of other devices |
 | `api.blood` | Answers of `/api/...` |
 | `core.blood` | Shared state, changes of the task list, saving |
@@ -22,10 +24,10 @@ desktop app with a map viewer library for Blood (commit `ed400e3`).
 
 ## Other devices
 
-Settings → Other devices opens a second server for the home network, on the next port (3001). It is
+**Other devices** in the window opens a second server for the home network, on the next port (3001). It is
 off at first.
 
-- A device needs the key from the Settings tab once. The browser then keeps it in a cookie. **New key**
+- A device needs the key from the window once. The browser then keeps it in a cookie. **New key**
   locks out all devices.
 - `/mini` needs no key. That page reads only from `/mini/...`: map, raid, position, ticked tasks and
   progress, without names, file names or notes. It cannot change anything.
@@ -51,16 +53,17 @@ off at first.
 1. Set the new version in `app/update.blood` (`VERSION`) and `app/package.blood`.
 2. Run `py -3 blood/release.py <output folder>`. It makes `raid-task-map.exe` and `NOTICES.txt` with
    the licenses of the Blood libraries.
+   It also marks the file as a window program: without that, Windows opens a console with it.
 3. Make a GitHub release with the tag `v` + version, both files, and the patch notes as its text.
 
-At start (if Settings allow it) the program reads the GitHub releases, and the page asks before it
-installs one. The program checks the size and the SHA-256 that GitHub shows for the file, gives the
+At start (if the settings allow it) the program reads the GitHub releases, and the page and the window
+ask before they install one. The program checks the size and the SHA-256 that GitHub shows for the file, gives the
 running file the name `.exe.old`, and puts the new one in its place. A release with no SHA-256, a draft
 and a pre-release are not offered. The next start removes the old file.
 
 ## Commands
 
-Run these in the folder `blood`. Set `BLOOD_DB` to a folder outside Dropbox for the build store.
+Run these in the folder `blood`.
 
 ```
 py -3 embed.py
@@ -69,6 +72,8 @@ blood test app
 blood build app --release -o raidmap.exe
 raidmap --help
 ```
+
+`--no-window` runs only the server, and `--no-browser` does not open the page.
 
 For tests, `--tracker http://127.0.0.1:PORT` and `--updates http://127.0.0.1:PORT/list` use stand-ins
 for TarkovTracker and the GitHub releases. Use a test token and `--dir` with a test folder.

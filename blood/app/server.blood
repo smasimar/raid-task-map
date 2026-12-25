@@ -68,7 +68,7 @@ fn respond(r: Reply) -> http.Response {
 
 priv const KEY_PAGE: str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Raid Task Map</title>
 <style>body{background:#15181c;color:#d8dce2;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}form{max-width:300px;padding:20px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin-top:10px;border-radius:6px;border:1px solid #3a4149;background:#20252b;color:inherit}button{background:#3b6ea5;border:0}a{color:#8ab4e8}</style></head>
-<body><form action="/"><b>Raid Task Map</b><div>Type the key from Settings on the PC, under "Other devices".</div><input name="key" aria-label="Key" autocomplete="off" autocapitalize="none" autofocus required><button>Open</button><p><a href="/mini">Show only the map, without a key</a></p></form></body></html>"##
+<body><form action="/"><b>Raid Task Map</b><div>Type the key from the Raid Task Map window on the PC, under "Other devices".</div><input name="key" aria-label="Key" autocomplete="off" autocapitalize="none" autofocus required><button>Open</button><p><a href="/mini">Show only the map, without a key</a></p></form></body></html>"##
 
 /// Refuses a request, or answers it when it is about the key. `.None`: go on.
 fn gate(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, req: http.Request) -> Option<http.Response> {

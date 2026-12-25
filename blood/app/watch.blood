@@ -27,7 +27,7 @@ pub fn watch(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { std.sys.Fs, st
             told = there
             desk.with_mutex { c =>
                 c.stats.shots_found = there
-                c.note(now, "screenshots", if there { "watching $dir" } else { "folder not found: $dir" }, !there, "")
+                c.note(now, "screenshots", if there { "watching $dir" } else { "folder not found: $dir" }, !there)
             }
         }
         for name in shots.look() {
@@ -36,7 +36,7 @@ pub fn watch(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { std.sys.Fs, st
                 c.position = position_json(at, name, now)
                 c.stats.shot_time = now
                 c.publish(c.position.clone())
-                c.note(now, "position", "${one_decimal(at.x)}, ${one_decimal(at.z)} from a screenshot", false, "")
+                c.note(now, "position", "${one_decimal(at.x)}, ${one_decimal(at.z)} from a screenshot", false)
             }
             if remove { old.push(("$dir/$name", turn + KEEP_TURNS)) }
         }
@@ -85,8 +85,8 @@ priv fn follow(desk: std.sync.Shared<std.sync.Mutex<Core>>, dir: str, mut logs: 
             c.stats.files = 0
             c.stats.seen = 0.0
             c.stats.session = name.clone()
-            if session.is_empty() { c.note(now, "logs", if dir.is_empty() { "the game's Logs folder was not found" } else { "no game logs found in $dir" }, true, "") }
-            else { c.note(now, "logs", "reading $name", false, "") }
+            if session.is_empty() { c.note(now, "logs", if dir.is_empty() { "the game's Logs folder was not found" } else { "no game logs found in $dir" }, true) }
+            else { c.note(now, "logs", "reading $name", false) }
         }
     }
     let changed = first
@@ -122,7 +122,7 @@ priv fn follow(desk: std.sync.Shared<std.sync.Mutex<Core>>, dir: str, mut logs: 
         if !mode.is_empty() && mode != c.mode() && !c.token(mode).is_empty() {
             c.config.mode = mode.clone()
             c.save_config(now)
-            c.note(now, "logs", "the game runs in $mode mode: showing that mode", false, "")
+            c.note(now, "logs", "the game runs in $mode mode: showing that mode", false)
             c.publish("{\"type\":\"config\"}")
         }
         let news = true
@@ -131,10 +131,10 @@ priv fn follow(desk: std.sync.Shared<std.sync.Mutex<Core>>, dir: str, mut logs: 
             news = b.0 != mode
             phase = b.1.phase
         }
-        if news { c.note(now, "logs", "game mode: ${if mode.is_empty() { "not known yet" } else { mode.clone() }}", false, "") }
+        if news { c.note(now, "logs", "game mode: ${if mode.is_empty() { "not known yet" } else { mode.clone() }}", false) }
         let step = true
         if was is .Some(b) { step = b.1.phase != r.phase || b.1.side != r.side }
-        if step { c.note(now, "raid", raid_words(r, phase), false, ",\"raid\":$raid") }
+        if step { c.note(now, "raid", raid_words(r, phase), false) }
         let event = game_json(mode, raid, name)
         if event != c.game {
             c.game = event.clone()
@@ -165,7 +165,7 @@ pub fn send_changes(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Cl
             if c.writes.error.starts_with(REFUSED) && later >= c.writes.error_until { c.writes.error = "" }
             if c.writes.error != c.writes.told {
                 c.writes.told = c.writes.error.clone()
-                if !c.writes.error.is_empty() && !c.writes.error.starts_with(REFUSED) { c.note(later, "tracker", c.writes.error.clone(), true, "") }
+                if !c.writes.error.is_empty() && !c.writes.error.starts_with(REFUSED) { c.note(later, "tracker", c.writes.error.clone(), true) }
             }
             let status = c.writes_json()
             if status != c.writes.last {
@@ -200,13 +200,13 @@ fn Core.hear_sent(mut c: Core, now: f64, mode: str, call: Call, a: Answer) -> bo
         for item in call.items { edits.push(.Sent { mode: mode.clone(), what: item.clone() }) }
         c.change(now, edits)
         if refused {
-            c.note(now, "tracker", "change refused and dropped (${a.status}): ${if a.why.is_empty() { call.path.clone() } else { a.why.clone() }}", true, "")
+            c.note(now, "tracker", "change refused and dropped (${a.status}): ${if a.why.is_empty() { call.path.clone() } else { a.why.clone() }}", true)
             c.writes.error = "$REFUSED: ${if a.why.is_empty() { "${a.status}" } else { a.why.clone() }}"
             c.writes.error_until = now + REFUSED_SHOW
             return true
         }
         let n = call.items.len()
-        c.note(now, "tracker", "sent $n ${if n == 1 { "change" } else { "changes" }}${if c.writes.left.is_empty() { "" } else { " · ${c.writes.left} writes left today" }}", false, "")
+        c.note(now, "tracker", "sent $n ${if n == 1 { "change" } else { "changes" }}${if c.writes.left.is_empty() { "" } else { " · ${c.writes.left} writes left today" }}", false)
         c.writes.backoff = 30.0
         c.writes.retry_at = 0.0
         if c.state.pending() == 0 && !c.writes.error.starts_with(REFUSED) { c.writes.error = "" }

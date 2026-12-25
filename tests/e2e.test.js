@@ -77,15 +77,8 @@ const routes = {
       ] },
   ] },
   "/maps.json": mapsCfg,
-  "/api/config": { hasToken: true, tokenHint: "PVP_…abcd", gameMode: "regular", screenshotsDir: "C:/s", screenshotsDirExists: true, deleteScreenshots: false, logsDir: "", logsDirActive: "C:/g/Logs", logsDirExists: true, autoTick: true, tokens: { regular: "PVP_…abcd" }, writeTT: false, canWrite: null },
+  "/api/config": { hasToken: true, gameMode: "regular", tokens: { regular: "saved" }, writeTT: false, canWrite: null, autoMap: true, autoView: true, remote: false },
   "/api/writes": { type: "writes", pending: 0, error: null },
-  "/api/status": { logLines: 4812, logSeen: Date.now() / 1000 - 30, logFiles: 3, session: "log_2026.11.15_6-56-39", logsFound: true, shotsFound: true, shotTime: null,
-    trackerTime: Date.now() / 1000 - 5, trackerOk: true, trackerError: null, now: Date.now() / 1000, mode: "regular", hasToken: true, writeTT: true, canWrite: true,
-    writes: { type: "writes", pending: 2, error: null, remaining: "93" }, flea: { busy: false, maxAge: 28800, error: null, errorTime: null, fetched: Date.now() / 1000 - 600, items: 360, crafts: 214 },
-    story: { busy: false, maxAge: 86400, error: null, errorTime: null, fetched: Date.now() / 1000 - 600, chapters: 10, steps: 437 }, game: { mode: "regular", raid: { phase: "idle" } }, logsDir: "C:/g/Logs",
-    activity: [{ time: 1, kind: "raid", text: "loading Woods", err: false, raid: { phase: "loading", scenePath: "maps/woods_preset.bundle" } },
-               { time: 2, kind: "task", text: "finished in the game", err: false, taskId: "debut", status: "finished" },
-               { time: 3, kind: "tracker", text: "TarkovTracker not reachable", err: true }] },
   "/api/state": { position: null, game: null },
   "/api/progress": progress,
   "https://json.tarkov.dev/regular/tasks": { data: { tasks } },
@@ -134,7 +127,7 @@ const dom = new JSDOM(html, {
   beforeParse(w) {
     w.localStorage.setItem("tqm.selected.regular", JSON.stringify(["extraZone"])); // ticks kept by an earlier version
     w.fetch = async (url, opts) => {
-      const u = String(url).replace("?force=1", "");
+      const u = String(url);
       const reply = (obj) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(obj)) });
       if (u === "/api/quests") return reply(opts?.method === "POST" ? questPost(w, JSON.parse(opts.body)) : quests);
       if (u === "/api/story" && opts?.method === "POST") {
@@ -147,7 +140,6 @@ const dom = new JSDOM(html, {
       }
       if (u === "/api/story?mode=regular") return reply({ ...routes[u], done: storyDone.regular, failed: storyFailed.regular, routes: storyRoutes });
       if (u.startsWith("/api/progress/")) { progressPosts.push([u, JSON.parse(opts.body)]); return reply({ type: "writes", pending: 1, error: null }); }
-      if (u === "/api/config" && opts?.method === "POST") { Object.assign(routes["/api/config"], JSON.parse(opts.body), { canWrite: true }); return reply(routes["/api/config"]); }
       if (u === "/api/past-logs") {
         const changes = { regular: { started: ["woodsTask", "doneTask", ...logOnlyTasks], ended: ["nades"] } };
         if (JSON.parse(opts.body).apply) { pastLogsApplied++; questPost(w, { mode: "regular", add: changes.regular.started, remove: changes.regular.ended }); }
@@ -496,33 +488,8 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(!d.getElementById("showAll"), "the every-available-task option is gone");
   assert(d.querySelectorAll(".leaflet-marker-pane .q-icon").length === 2, "the map shows the two ticked zones");
 
-  // the Settings tab also shows the status: counters, connections and the activity lines
-  d.getElementById("tabSettings").click();
-  await sleep(50);
-  assert(!d.getElementById("tabStatus") && d.querySelector("#settings #statusPart #statCards") && d.querySelector("#settings #activity"), "the status is part of the Settings tab");
-  assert(text("#statCards .v").join("|") === "PvP|4,812|2|93", "status cards: mode, log lines, changes waiting, writes left");
-  const conn = (name) => [...d.querySelectorAll("#connRows .conn")].find((c) => c.querySelector(".name").textContent === name);
-  assert(conn("TarkovTracker").classList.contains("good") && conn("TarkovTracker").textContent.includes("read and write"), "TarkovTracker row shows the token rights");
-  assert(conn("Game data").textContent.includes("tasks") && conn("Game logs").textContent.includes("3 files"), "game data and game logs rows");
-  assert(conn("Screenshots").classList.contains("wait") && conn("Game").querySelector(".pill").textContent === "Running", "screenshots wait for a position; the game runs");
-  assert(conn("Flea prices").classList.contains("good") && conn("Flea prices").textContent.includes("360 items, 214 crafts") && conn("Flea prices").textContent.includes("new download after")
-    && conn("Flea prices").querySelector(".pill").textContent === "Saved" && d.getElementById("fleaRefresh"), "the flea prices row shows the saved prices and a download button");
-  assert(conn("Story chapters").classList.contains("good") && conn("Story chapters").textContent.includes("10 chapters, 437 steps") && d.getElementById("storyRefresh"),
-    "the story chapters row shows the saved chapters and a download button");
-  routes["/api/status"].flea = { ...routes["/api/status"].flea, error: "offline", errorTime: Date.now() / 1000 };
-  await w.eval("loadStatus()");
-  assert(conn("Flea prices").classList.contains("wait") && conn("Flea prices").querySelector(".pill").textContent === "Old prices" && conn("Flea prices").textContent.includes("offline"), "a failed download keeps the old prices");
-  routes["/api/status"].flea = { busy: false, maxAge: 28800, error: null, errorTime: null };
-  await w.eval("loadStatus()");
-  assert(conn("Flea prices").querySelector(".pill").textContent === "Not loaded" && conn("Flea prices").textContent.includes("open the Crafts tab"), "no saved prices yet");
-  const act = text("#activity div");
-  assert(act[0].endsWith("raid loading Woods") && act[1].endsWith("task finished: Debut"), "activity lines name the map and the task");
-  assert(d.querySelector("#activity div.err").textContent.includes("not reachable"), "a fault line is marked");
-  w.__es.onmessage({ data: JSON.stringify({ type: "activity", time: 4, kind: "position", text: "280.9, -274.3 from a screenshot", err: false }) });
-  assert(text("#activity div").length === 4, "a new activity line shows at once");
-  routes["/api/status"].trackerOk = false; routes["/api/status"].trackerError = "not reachable: timed out";
-  await w.eval("loadStatus()");
-  assert(conn("TarkovTracker").classList.contains("fail") && conn("TarkovTracker").querySelector(".pill").textContent === "Not reachable", "a failed read shows as not reachable");
+  // the settings are in the window of the app
+  assert(!d.getElementById("settings") && !d.getElementById("tabSettings"), "the page has no Settings tab");
   d.getElementById("tabTasks").click();
 
   // filters and sort order on the Tasks tab
@@ -557,12 +524,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   sbtn("✓").click();
   assert(progressPosts.length === 0 && d.getElementById("status").textContent.includes("Send task progress to TarkovTracker"), "with sending off, a click explains the setting");
   assert(text("#questList .step").some((x) => x.includes("Kill 5 Scavs") && x.includes("3/5")), "and the count stays");
-  d.getElementById("tabSettings").click();
-  assert(d.getElementById("app").classList.contains("tab-settings") && d.getElementById("tabSettings").classList.contains("on"), "Settings is a tab");
-  d.getElementById("writeTT").checked = true;
-  d.getElementById("settingsForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+  Object.assign(routes["/api/config"], { writeTT: true, canWrite: true });
+  w.__es.onmessage({ data: JSON.stringify({ type: "config" }) });
   await sleep(100);
-  assert(d.getElementById("savedNote").textContent === "Saved." && routes["/api/config"].writeTT === true, "Save on the Settings tab saves");
+  assert(w.eval("canWrite()"), "a change in the window of the app reaches the page");
   d.getElementById("tabTasks").click();
   sbtn("✓").click();
   await sleep(30);
@@ -752,7 +717,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(d.getElementById("app").dataset.tab === "map", "a tab click during the raid cancels the switch back");
   d.getElementById("tabTasks").click();
   assert(exNames().includes("Crossroads") && !exNames().includes("ex_scav_b"), "after the raid the PMC extracts are back");
-  assert(d.querySelector("#layersPanel #extractMode") && d.querySelector("#layersPanel #splitList") && !d.querySelector("#settings #showQuests"), "the map options are in the Layers panel of the Map tab");
+  assert(d.querySelector("#layersPanel #extractMode") && d.querySelector("#layersPanel #splitList"), "the map options are in the Layers panel of the Map tab");
   d.getElementById("layersBtn").click();
   assert(d.getElementById("layersPanel").classList.contains("open") && d.getElementById("layersBtn").classList.contains("on"), "the Layers button opens the panel");
   d.getElementById("layersBtn").click();
@@ -800,22 +765,12 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(marks() === 0 && w.localStorage.getItem("tqm.showLandmarks") === "false", "the option hides the landmark names and is kept");
   lm.checked = true; lm.dispatchEvent(new w.Event("change"));
   assert(marks() === allMarks, "and shows them again");
-  assert(text("#settings h2:not(.lanPart)").join("|") === "TarkovTracker|Folders|Automatic actions|Updates|Status|Connections|Activity|About, credits and licenses", "the Settings tab has a heading for each group");
   // updates: the page asks before it installs a new version
   const ubox = d.getElementById("updateBox");
-  // patch notes load when the list is opened
-  routes["/api/update/notes"] = { notes: [
-    { sha: "0.2.0", date: "2026-11-22T10:00:00Z", subject: "Newest change", body: "- detail", installed: false },
-    { sha: "0.1.0", date: "2026-11-21T10:00:00Z", subject: "Installed change", body: "", installed: true }] };
-  const pn = d.getElementById("patchNotes");
-  pn.open = true; pn.dispatchEvent(new w.Event("toggle"));
-  await sleep(50);
-  assert(text("#notesList .subj").join("|") === "Newest change|Installed change" && text("#notesList .tag").join("|") === "new|installed", "patch notes show the changes and mark the new and the installed one");
-  assert(ubox.hidden && d.getElementById("autoUpdate") && d.getElementById("checkUpdate") && d.getElementById("openGithub"), "no question without a new version; Settings has the update options");
+  assert(ubox.hidden, "no question without a new version");
   send({ type: "update", state: "available", local: "0.1.0", remote: "0.2.0", message: "Add a thing", startedAt: 1 });
   await sleep(20);
   assert(!ubox.hidden && ubox.textContent.includes("Add a thing") && d.getElementById("updNow"), "a new version shows the question");
-  assert(d.getElementById("updateStatus").textContent.includes("Version 0.1.0 · Version 0.2.0 is available."), "Settings shows the installed version");
   d.getElementById("updLater").click();
   assert(ubox.hidden, "Not now closes the question");
   send({ type: "update", state: "updated", local: "0.2.0", remote: "0.2.0", startedAt: 1 });
@@ -824,7 +779,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   d.getElementById("updLater").click();
   send({ type: "update", state: "error", error: "Could not check for updates: offline", startedAt: 1 });
   await sleep(20);
-  assert(ubox.hidden && d.getElementById("updateStatus").textContent.includes("offline"), "a failed check at start shows only in Settings");
+  assert(ubox.hidden, "a failed check at start asks nothing");
   assert(app.dataset.tab === "tasks" && !timer.classList.contains("on"), "raid end goes back to the Tasks tab and hides the timer");
   send({ type: "game", mode: "pve", session: "s", raid: { phase: "idle" } });
   await sleep(20);
@@ -869,13 +824,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   d.getElementById("craftSearch").value = "gunpow"; d.getElementById("craftSearch").dispatchEvent(new w.Event("input"));
   assert(d.querySelectorAll("#craftList tbody tr").length === 1, "the search finds a craft by an item name");
   d.getElementById("craftSearch").value = ""; d.getElementById("craftSearch").dispatchEvent(new w.Event("input"));
-  routes["/api/crafts?mode=regular&force=1"] = { ...routes["/api/crafts?mode=regular"], fetched: 1700003600 };
-  assert(!d.getElementById("craftRefresh"), "the download button is in Settings, not on the Crafts tab");
-  d.getElementById("tabSettings").click();
-  await sleep(30);
-  d.getElementById("fleaRefresh").click();
+  routes["/api/crafts?mode=regular"].fetched = 1700003600;
+  w.__es.onmessage({ data: JSON.stringify({ type: "data", what: "crafts" }) });
   await sleep(60);
-  assert(w.eval("S.craftData.fetched") === 1700003600, "the Settings button downloads the prices again");
+  assert(w.eval("S.craftData.fetched") === 1700003600, "new prices from the window of the app show at once");
 
   // Story tab: an icon for each chapter, the steps of the selected chapter with ✓ and ✕, a wiki arrow on each step
   d.getElementById("tabStory").click();
@@ -883,7 +835,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   const tiles = () => [...d.querySelectorAll("#storyNav .ctile")];
   const head = () => d.querySelector("#storyList .chead");
   const pickChap = (id) => d.querySelector(`#storyNav .ctile[data-chap="${id}"]`).click();
-  assert([...d.querySelectorAll("#tabs .tab")].map((b) => b.textContent).join() === "Storyβ,Tasks,Map,Crafts,Settings", "the tabs are in order, Story first, with a beta mark");
+  assert([...d.querySelectorAll("#tabs .tab")].map((b) => b.textContent).join() === "Storyβ,Tasks,Map,Crafts", "the tabs are in order, Story first, with a beta mark");
   assert(app.dataset.tab === "story" && tiles().map((t) => t.dataset.chap).join() === "tour,skies" && tiles()[0].classList.contains("on")
     && tiles()[0].querySelector("img").getAttribute("src") === "https://tarkovtracker.org/img/storyline/tour.webp", "a tile with an icon for each chapter; the first is selected");
   assert(head().querySelector("h2").textContent === "Tour ↗" && head().querySelector("a.warrow").getAttribute("href") === W + "Tour", "the chapter name has a wiki arrow");
@@ -990,7 +942,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
 
   // completing Checking in TarkovTracker drops it automatically
   routes["/api/progress"].data.tasksProgress.push({ id: "checking", complete: true });
-  d.getElementById("refreshBtn").click();
+  w.__es.onmessage({ data: JSON.stringify({ type: "progress" }) });
   await sleep(100);
   assert(!text("#questList .qname").includes("Checking"), "completed ticked task drops off");
   console.log("ticked on the helper:", JSON.stringify(quests.modes.regular));
@@ -1031,7 +983,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   const dom3 = new JSDOM(html, {
     runScripts: "dangerously", pretendToBeVisual: true, url: "http://192.168.1.5:3001/mini",
     beforeParse(w3) {
-      w3.localStorage.setItem("tqm.tab", JSON.stringify("settings"));   // from the full page in the same browser
+      w3.localStorage.setItem("tqm.tab", JSON.stringify("crafts"));   // from the full page in the same browser
       w3.addEventListener("error", (e) => miniErrors.push(e.message));
       w3.fetch = async (url, opts) => {
         const u = String(url);
@@ -1050,13 +1002,13 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   const w3 = dom3.window, d3 = w3.document, app3 = d3.getElementById("app");
   assert(app3.matches(".tab-map.mini.map-only") && d3.querySelectorAll("#map .ex-icon").length > 0, "/mini shows the map with its extracts");
   d3.dispatchEvent(new w3.KeyboardEvent("keydown", { key: "m", bubbles: true }));
-  d3.getElementById("tabSettings").click();
+  d3.getElementById("tabTasks").click();
   assert(app3.matches(".tab-map.mini"), "/mini has no other tab and no way out of the mini view");
   w3.__es.onmessage({ data: JSON.stringify({ type: "game", mode: "regular", raid: { phase: "raid", location: "Woods", scenePath: null, since: 1, trip: 9 } }) });
   w3.__es.onmessage({ data: JSON.stringify({ type: "config" }) });
   await sleep(300);
   assert(miniAsked.length > 5 && miniAsked.every((x) => x.startsWith("GET /mini/")), "/mini only reads, and only from /mini/: " + miniAsked.join(", "));
-  assert(w3.localStorage.getItem("tqm.tab") === JSON.stringify("settings"), "/mini does not change what the full page keeps");
+  assert(w3.localStorage.getItem("tqm.tab") === JSON.stringify("crafts"), "/mini does not change what the full page keeps");
   assert(!miniErrors.length, "no page errors on /mini " + miniErrors.join());
   w3.close();
   process.exit();

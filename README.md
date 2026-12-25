@@ -20,8 +20,7 @@ Use the app at your own risk.
 - **Game logs:** a task you accept is ticked; a task you complete or fail is unticked.
   When a raid loads, the app selects the map and the PMC or Scav extracts and starts a
   raid timer. After a transit it shows the next map and keeps the side (PMC or Scav).
-  After the raid it goes back to the Tasks tab. Settings can turn off the
-  map selection and the tab change.
+  After the raid it goes back to the Tasks tab. You can turn the map selection and the tab change off.
 - **TarkovTracker:** the app reads your progress from
   [TarkovTracker.org](https://tarkovtracker.org), so completed tasks and steps drop off
   your lists. If you allow it, it also sends task
@@ -34,11 +33,11 @@ Use the app at your own risk.
   TarkovTracker.org, with a link to the Escape from Tarkov Wiki guide of each step. You
   mark the steps done or failed yourself. The tab has a **β** (beta) mark: the story data
   is incomplete and can have mistakes.
-- **Settings tab:** your settings, and the state of TarkovTracker, game data, flea prices, story chapters,
-  logs and screenshots, the changes that wait to be sent, and a list of what the app did.
+- **App window:** the settings, the state of TarkovTracker, flea prices, story chapters, logs and
+  screenshots, the changes that wait to be sent, and a list of what the app did.
 - PvP and PvE have separate task lists.
 - **Updates:** at start the app looks for a newer version on GitHub and asks before it
-  installs it. An update keeps your settings and task lists. In Settings you can turn the
+  installs it. An update keeps your settings and task lists. In the app window you can turn the
   check off, or check at once.
 - **Phone or laptop:** a second device in your home network can show the page, so you can
   play on one monitor and have the map next to it.
@@ -68,11 +67,11 @@ Tasks tab: one trader's tasks, sorted by map, with step progress.
 1. Download `raid-task-map.exe` from the
    [latest release](https://github.com/smasimar/raid-task-map/releases/latest) and put it in
    its own folder. The app keeps its settings and task lists in that folder.
-2. Start it. The browser opens <http://localhost:3000>. Keep the black text window open while you
-   play; close it to stop the app. The file is not signed, so Windows can show "Windows
+2. Start it. The app opens its window with the settings, and the map in your browser at
+   <http://localhost:3000>. Keep the window open while you play; close it to stop the app. The file is not signed, so Windows can show "Windows
    protected your PC" at the first start. Click **More info** → **Run anyway**.
 3. Optional: on tarkovtracker.org → Settings → API Tokens, create a token that can read
-   progress. Paste it in the token box on the app's **Settings** tab and click **Save**.
+   progress. Paste it in the token box in the app window and click **Save**.
 4. Optional: tick **Send task progress to TarkovTracker** and click **Save**. The token
    then also needs "Write progress".
 5. In the game (Settings → Controls), bind a key to **Screenshot**.
@@ -81,20 +80,20 @@ Tasks tab: one trader's tasks, sorted by map, with step progress.
 
 A token is for one game mode (`PVP_` or `PVE_` prefix). To use both modes, save one
 token, then save the other in the same box. While the game runs, the app uses the
-game's mode; otherwise it uses **Game mode** on the Settings tab.
+game's mode; otherwise it uses **Game mode** in the app window.
 
-The app finds the `Logs` and screenshots folders automatically. If Settings shows one
+The app finds the `Logs` and screenshots folders automatically. If the app window shows one
 as not found, type its path.
 
 ### On a phone or laptop
 
-1. On the PC, open Settings → **Other devices**, tick **Show the map on a phone or laptop in
+1. In the app window, under **Other devices**, tick **Show the map on a phone or laptop in
    your home network** and click **Save**.
 2. If Windows asks about the firewall, allow private networks.
-3. Settings now shows an address and a key. Open the address on the device and type the
+3. The app window now shows an address and a key. Open the address on the device and type the
    key. The device keeps the key.
 
-For only the map, open the same address with `/mini` at the end, for example
+For only the map, open the address **Only the map**, for example
 `http://192.168.1.5:3001/mini`. It shows the map of your raid with your position, the extracts and
 the task locations, and nothing else. It needs no key: any device in your network can open it, but it
 cannot change anything and does not get your name.
@@ -128,7 +127,7 @@ lists are then the same as before.
   not give you that offer yet. A tool (an item that the craft needs but gives back) costs nothing.
   The product value is the higher of the flea price less the fee for a flea market sale and
   the best trader price. The fuel that the hideout generator uses is not in the cost. The app keeps the prices for 8 hours;
-  **↻ Download now** in the Flea prices row on the Settings tab gets new ones.
+  **Download now** in the Flea prices row of the app window (Status) gets new ones.
 - **Story tab.** The column of icons on the left has one icon for each chapter, as in the
   game. Click an icon to show that chapter: its name, a count of done steps, its description
   and its steps. A green line under an icon shows the progress; a green corner shows a
@@ -164,7 +163,7 @@ lists are then the same as before.
 
     Many route steps are also TarkovTracker steps; a mark on one shows on both.
   - The app downloads the chapters when you first open the tab and keeps them for a day.
-    **↻ Download now** in the Story chapters row on the Settings tab downloads them at once.
+    **Download now** in the Story chapters row of the app window (Status) downloads them at once.
 - **Progress** (with sending on). Type a step count, mark a step or task done with
   **✓**, undo with **↺**. On the Map tab, mission cards have **−**, **+** and **✓** for each
   step. Type your level in the box next to your name; the game logs
@@ -194,29 +193,30 @@ Map markers:
 | Problem | Fix |
 | --- | --- |
 | "Could not start on port 3000" | Another program uses the port. Run `raid-task-map.exe --port 3005` in a terminal. |
-| A phone or laptop cannot open the address | Check that the device is in the same network and that Windows Firewall allows `raid-task-map.exe` in private networks. If Settings shows more than one address, try the others. |
-| The marker does not move | Check that Settings finds the screenshots folder (usually `Documents\Escape From Tarkov\Screenshots`) and that the Map tab shows your map. |
-| The map does not change when a raid loads | Check that Settings finds the logs folder and that "Select the map when a raid loads" is ticked. |
+| A phone or laptop cannot open the address | Check that the device is in the same network and that Windows Firewall allows `raid-task-map.exe` in private networks. If the app window shows more than one address, try the others. |
+| The marker does not move | Check that the app window finds the screenshots folder (usually `Documents\Escape From Tarkov\Screenshots`) and that the Map tab shows your map. |
+| The map does not change when a raid loads | Check that the app window finds the logs folder and that "Select the map when a raid loads" is ticked. |
 | "Read past logs" proposes completed tasks | The game deletes old logs. Tasks that TarkovTracker shows as completed are left out; untick the others. |
 | "TarkovTracker daily write limit reached" | A free account can send 100 changes a day. The app sends the rest after 00:00 UTC. |
 | "TarkovTracker answered 401" | The token is wrong, revoked or for the other game mode. |
 | The Crafts tab shows "?" for a profit | The craft uses or makes an item with no price, such as a task item. The app cannot calculate that profit. |
-| The Flea prices row shows "Old prices" | tarkov.dev did not answer. The app uses the saved prices. Click **↻ Download now** again after some minutes. |
-| The Story tab cannot load the chapters | TarkovTracker.org did not answer. Click **↻ Download now** in the Story chapters row after some minutes. |
+| The Flea prices row shows "Old" | tarkov.dev did not answer. The app uses the saved prices. Click **Download now** again after some minutes. |
+| The Story tab cannot load the chapters | TarkovTracker.org did not answer. In the app window, open **Status** and click **Download now** in the Story chapters row after some minutes. |
 | A step's **↗** opens the wrong wiki section | The app finds a section by its words, and some wiki headings use other words. Use the **↗** next to the chapter name. |
 
 ## Privacy
 
 - By default the app listens only on `127.0.0.1` and refuses requests from other sites. If you turn on
-  **Other devices**, it also listens in your home network, and each device needs the key.
+  **Other devices**, it also listens in your home network, and each device needs the key. Only the page with the map (`/mini`) needs no key: it shows your
+  position and task locations to any device in that network.
 - Tokens are in `config.json` in plain text. Do not share it. Git ignores it.
 - Ticked tasks, story marks and unsent changes are in `state.json`.
 - The app contacts only `tarkov.dev`, `unpkg.com` (Leaflet), `api.tarkovtracker.org`
   (with your token), `tarkovtracker.org` (story chapters and icons, no token),
   `escapefromtarkov.fandom.com` (wiki section names, no token) and `github.com` (update
-  check; off in Settings).
+  check; you can turn it off).
 - Screenshots are deleted only if you tick **Delete each screenshot after reading its
-  position** in Settings (off by default).
+  position** (off by default).
 
 ## Development
 
@@ -232,10 +232,10 @@ cd tests; npm install; npm test
 
 | File | Purpose |
 | --- | --- |
-| `blood/app` | The server: page, TarkovTracker, game logs, screenshots, crafts, story, updates |
+| `blood/app` | The app: window, server for the page, TarkovTracker, game logs, screenshots, crafts, story, updates |
 | `blood/embed.py`, `blood/release.py` | Put the page and data into the server; build a release |
 | `story_routes.json` | The four ending routes of The Ticket, written by hand from the Story Endings flowchart |
-| `index.html` | The page: map, task lists, crafts, story, settings |
+| `index.html` | The page: map, task lists, crafts, story |
 | `maps.json` | Map projection settings, from tarkov.dev |
 | `config.json`, `state.json` | Your settings and task lists. Made by the app; git ignores them |
 | `cache/` | Saved crafts, prices and story chapters. Made by the app; git ignores it |

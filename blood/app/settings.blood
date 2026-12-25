@@ -1,0 +1,150 @@
+/// The settings that the window changes, and the slow work that it starts.
+namespace raidmap
+
+/// The settings as they are in the window. An empty `token` keeps the saved ones.
+pub struct Choices {
+    token: str = ""
+    mode: str = ""
+    shots_dir: str = ""
+    logs_dir: str = ""
+    write: bool = false
+    delete_shots: bool = false
+    auto_tick: bool = true
+    auto_map: bool = true
+    auto_view: bool = true
+    auto_update: bool = true
+    lan: bool = false
+}
+
+pub fn save_settings(desk: std.sync.Shared<std.sync.Mutex<Core>>, s: Choices, now: f64) needs { std.sys.Fs, std.sys.Random } {
+    let fresh = new_key()
+    desk.with_mutex { d =>
+        d.config.shots_dir = s.shots_dir.trim().clone()
+        d.config.logs_dir = s.logs_dir.trim().clone()
+        if d.config.tokens.contains(s.mode) { d.config.mode = s.mode.clone() }
+        // a token is for the mode of its prefix
+        let token = s.token.trim().clone()
+        if !token.is_empty() {
+            let mode = mode_of_token(token)
+            d.config.mode = mode.clone()
+            d.config.tokens.insert(move mode, move token)
+        }
+        d.config.write_tracker = s.write
+        d.config.delete_shots = s.delete_shots
+        d.config.auto_tick = s.auto_tick
+        d.config.auto_map = s.auto_map
+        d.config.auto_view = s.auto_view
+        d.config.auto_update = s.auto_update
+        d.config.lan = s.lan
+        if s.lan && d.config.lan_key.is_empty() { d.config.lan_key = fresh.clone() }
+        d.use_settings(now)
+    }
+}
+
+/// Devices with the old key must type the new one.
+pub fn change_key(desk: std.sync.Shared<std.sync.Mutex<Core>>, now: f64) needs { std.sys.Fs, std.sys.Random } {
+    let fresh = new_key()
+    desk.with_mutex { d =>
+        d.config.lan_key = fresh.clone()
+        d.use_settings(now)
+    }
+}
+
+priv fn Core.use_settings(mut d: Core, now: f64) needs { std.sys.Fs } {
+    d.progress.body = ""
+    d.progress.time = 0.0
+    d.save_config(now)
+    d.publish("{\"type\":\"config\"}")
+}
+
+/// Ten letters and digits that are easy to tell apart: about 49 bits. "" when Windows gives no
+/// random numbers; then no device can enter.
+priv fn new_key() -> str needs { std.sys.Random } {
+    let marks = "abcdefghjkmnpqrstuvwxyz23456789"
+    let raw = std.sys.Random.bytes(10) catch { _ => return "" }
+    let out = ""
+    for b in raw {
+        let i = (b % 31).to_u64()
+        out.push(marks[i..i + 1])
+    }
+    move out
+}
+
+/// Work that needs the network or a large file.
+pub enum Chore {
+    /// Read the saved crafts and chapters of this mode, and what the token may do.
+    Look { mode: str }
+    /// Download "crafts" or "story" again.
+    Load { what: str, mode: str }
+    Progress
+    CheckUpdate
+    Install
+    Notes
+    TaskNames
+}
+
+pub struct Noted { notes: Vec<Release> = [], fault: str = "" }
+
+/// Does the work that the window asks for, until the program stops.
+pub fn do_chores(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.Channel<Chore>, notes: std.sync.Channel<Noted>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+{
+    loop {
+        let todo: Vec<Chore> = []
+        chores.drain(mut todo)
+        for one in todo {
+            match one {
+                .Look { mode } => {
+                    look_up(desk, "crafts", mode)
+                    look_up(desk, "story", mode)
+                    know_rights(desk)
+                }
+                .Load { what, mode } => {
+                    let _: Option<str> = try { saved(desk, what, mode, true)? }
+                    // the open pages show the new data
+                    desk.with_mutex { c => c.publish("{\"type\":\"data\",\"what\":\"$what\"}") }
+                }
+                .Progress => {
+                    let _ = progress(desk, true)
+                    desk.with_mutex { c => c.publish("{\"type\":\"progress\"}") }
+                }
+                .CheckUpdate => check_update(desk)
+                .Install => install_update(desk)
+                .Notes => {
+                    let url = desk.with_mutex { c => c.renew.url.clone() }
+                    let got: Result<Vec<Release>, NoFile> = try load_releases(url)
+                    let _ = notes.send(match got {
+                        .Ok(list) => Noted { notes: list.clone() }
+                        .Err(e) => Noted { fault: "Could not load the patch notes: ${e.why}" }
+                    })
+                }
+                .TaskNames => {
+                    let got: Option<Vec<u8>> = try { download("https://json.tarkov.dev/regular/tasks_en")? }
+                    if got is .Some(file) {
+                        let names = task_names(file)
+                        desk.with_mutex { c => c.task_names = names.clone() }
+                    }
+                }
+            }
+        }
+        if desk.with_mutex({ c => c.stop }) { return }
+        std.tasks.sleep(std.time.millis(100)) catch { _ => return }
+    }
+}
+
+/// The names by task id, from a file with members such as "ID name".
+fn task_names(file: Vec<u8>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    each_member(std.json.Cursor.new(file.clone()), "data") { key, value =>
+        if key.ends_with(" name") {
+            let name: Option<str> = try { value.as_str()? }
+            if name is .Some(n) { out.insert(key[0..key.len() - 5].clone(), n.clone()) }
+        }
+    }
+    move out
+}
+
+test "task names" {
+    let names = task_names(bytes("{\"data\":{\"a1 name\":\"Debut\",\"a1 description\":\"x\",\"b2 name\":\"Checking\"}}"))
+    assert names.lookup("a1") == .Some("Debut") && names.lookup("b2") == .Some("Checking") && names.lookup("a1 description") is .None
+}

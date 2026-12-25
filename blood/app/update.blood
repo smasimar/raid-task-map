@@ -108,11 +108,21 @@ pub fn check_update(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Cl
         match got {
             .Ok(list) => {
                 c.renew.next = if newest_of(list) is .Some(i) { .Some(list[i].clone()) } else { .None }
-                if c.renew.next is .Some(n) { c.note(now, "update", "version ${n.version} is available", false, "") }
+                if c.renew.next is .Some(n) { c.note(now, "update", "version ${n.version} is available", false) }
                 c.set_update(if c.renew.next is .Some(_) { "available" } else { "current" }, "")
             }
             .Err(e) => c.set_update("error", "Could not check for updates: ${e.why}")
         }
+    }
+}
+
+/// Ends the program and starts the installed version. False: there is none.
+pub fn restart(desk: std.sync.Shared<std.sync.Mutex<Core>>) -> bool {
+    desk.with_mutex { d =>
+        if d.renew.state != "updated" { return false }
+        d.restart = true
+        d.stop = true
+        true
     }
 }
 
@@ -128,22 +138,13 @@ pub fn install_update(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.
     let now = utc_now()
     desk.with_mutex { c =>
         if fault.is_empty() {
-            c.note(now, "update", "the update is installed", false, "")
+            c.note(now, "update", "the update is installed", false)
             c.set_update("updated", "")
         } else {
-            c.note(now, "update", "the update failed: $fault", true, "")
+            c.note(now, "update", "the update failed: $fault", true)
             c.set_update("error", "The update failed: $fault")
         }
     }
-}
-
-/// The releases for the list of patch notes. "installed" is true for this version and the older ones.
-pub fn notes_json(url: str) -> str needs { http.Client } fails { NoFile } {
-    let out: Vec<str> = []
-    for r in load_releases(url)? {
-        out.push("{\"sha\":${quoted(r.version)},\"date\":${quoted(r.date)},\"subject\":${quoted(if r.title.contains(r.version) { r.title.clone() } else { "${r.version}: ${r.title}" })},\"body\":${quoted(r.notes)},\"installed\":${!later_version(r.version, VERSION)}}")
-    }
-    "{\"notes\":[${with_commas(out)}]}"
 }
 
 /// The place of the latest version that can be installed. `.None`: this program is the newest.
@@ -169,7 +170,7 @@ priv fn get_from_github(url: str, most: u64, ms: u64) -> Vec<u8> needs { http.Cl
     got.body.clone()
 }
 
-priv fn load_releases(url: str) -> Vec<Release> needs { http.Client } fails { NoFile } {
+fn load_releases(url: str) -> Vec<Release> needs { http.Client } fails { NoFile } {
     let bytes = get_from_github(url, 8 * 1024 * 1024, 20_000)?
     read_releases(bytes) catch { _ => fail NoFile { why: "unknown data" } }
 }

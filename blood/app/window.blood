@@ -1,0 +1,347 @@
+/// The window of the program: settings, status and credits.
+namespace raidmap
+
+priv const OK_INK: u32 = 0x7fd45a
+priv const BAD_INK: u32 = 0xff785a
+priv const WAIT_INK: u32 = 0xe8c36a
+priv const WIDTH: f32 = 760.0
+priv const HEIGHT: f32 = 800.0
+
+priv fn paint_of(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0 } }))
+}
+
+priv fn inked(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color) {
+    v.text(key, text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }))
+}
+
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str) { inked(mut v, key, text, ui.Theme.dark().muted) }
+priv fn told(mut v: ui.View<Msg>, key: str, text: str, ok: bool) { inked(mut v, key, text, paint_of(if ok { OK_INK } else { BAD_INK })) }
+
+priv fn plate(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(paint_of(0x171b1f)), radius: 8.0, border_w: 1.0, border: .Some(paint_of(0x262c33)), pad: ui.Insets.all(12.0) })
+}
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
+}
+
+priv fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, s: Switch) {
+    ui.kit.checkbox(mut v, key, label, if on { .Checked } else { .Unchecked }, .Flip(s), .Dark)
+}
+
+pub fn draw(p: Panel, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
+        v.row("top", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+            for (pane, name) in [(Pane.Settings, "Settings"), (Pane.Status, "Status"), (Pane.About, "About")] {
+                button(mut v, name, name, if p.pane == pane { .Secondary } else { .Ghost }, .Show(pane))
+            }
+            v.space()
+            hint(mut v, "url", "localhost:${p.now.port}")
+            button(mut v, "open", "Open the map", .Primary, .Page("http://localhost:${p.now.port}/"))
+        }
+        if p.now.update == "available" || p.now.update == "updated" {
+            v.row("new", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+                inked(mut v, "l", p.now.update_line(), paint_of(WAIT_INK))
+                v.space()
+                if p.now.update == "available" { button(mut v, "go", "Update", .Secondary, .Do(.Install)) } else { button(mut v, "again", "Restart now", .Secondary, .Restart) }
+            }
+        }
+        v.scroll("page", ui.Box { h: .Fill }) { mut v =>
+            v.col("in", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+                match p.pane {
+                    .Settings => settings_page(p, mut v)
+                    .Status => status_page(p, mut v)
+                    .About => about_page(mut v)
+                }
+            }
+        }
+        v.row("end", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+            if p.changed { hint(mut v, "line", "The changes are not saved.") }
+            else if !p.line.is_empty() { told(mut v, "line", p.line, !p.bad) }
+            else { hint(mut v, "line", "Keep this window open while you play. Close it to stop the app.") }
+            v.space()
+            if p.pane is .Settings {
+                button(mut v, "no", "Cancel", .Ghost, .Cancel)
+                button(mut v, "yes", "Save", .Primary, .Save)
+            }
+        }
+    }
+}
+
+priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
+    let f = p.now
+    let t = ui.Theme.dark()
+    heading(mut v, "tt", "TarkovTracker")
+    v.col("ttbox", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "l", "TarkovTracker.org API token")
+        // the text of a token is not shown: someone can see your screen
+        let id = v.scope_id().child("token")
+        let secret = !p.token.value.is_empty()
+        let look = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: id, bg: .Some(t.bg), color: .Some(if secret { t.bg } else { t.text }), border_w: 1.0, border: .Some(t.border) })
+        v.text_field("token", "PVP_… or PVE_…  (leave empty to keep the current one)", p.token, .{ style: look }, { move c => Msg.Type { which: .Token, change: c } })
+        if secret { hint(mut v, "secret", "${p.token.value.trim().len()} characters for ${mode_name(mode_of_token(p.token.value.trim()))}, not shown here. Save to use them.") }
+        let modes = f.modes()
+        let saved = ""
+        for m in modes { saved.push("${if saved.is_empty() { "" } else { " · " }}${mode_name(m)} (${token_hint(f.config.tokens.lookup(m) ?? "")})") }
+        if modes.is_empty() { told(mut v, "have", "No token saved yet. Create one on tarkovtracker.org → Settings → API Tokens.", false) }
+        else { told(mut v, "have", "Saved: $saved. Paste a token for a different mode to add it; each mode has its own token.", true) }
+        if modes.len() > 1 {
+            let names: Vec<str> = []
+            let at: u64 = 0
+            for i in 0..modes.len() {
+                names.push(mode_name(modes[i]))
+                if modes[i] == p.draft.mode { at = i }
+            }
+            v.row("mode", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                hint(mut v, "l", "Game mode")
+                v.col("m", ui.Box { w: .Fixed { pt: 170.0 }, h: if p.modes_open { .Hug } else { .Fixed { pt: 34.0 } } }) { mut v =>
+                    ui.kit.select(mut v, "mode", "Game mode", names, .Some(at), p.modes_open, .Dark, .OpenModes, { i => Msg.PickMode(i) })
+                }
+                hint(mut v, "h", "While the game runs, its own mode is used.")
+            }
+        }
+        switch_row(mut v, "write", "Send task progress to TarkovTracker", p.draft.write, .Write)
+        if f.config.write_tracker && f.can_write == .Some(false) {
+            told(mut v, "rights", "The ${mode_name(f.mode)} token has no write permission. Create a token with \"Write progress\" on tarkovtracker.org.", false)
+        } else { hint(mut v, "rights", "Sends the tasks you complete or fail in the game, and the steps you mark by hand. The token needs the \"Write progress\" permission.") }
+        v.row("read", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            button(mut v, "go", "Refresh progress", .Secondary, .Do(.Progress))
+            hint(mut v, "h", "The app also reads your progress every 2 minutes.")
+        }
+    }
+
+    heading(mut v, "folders", "Folders")
+    v.col("dirs", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "l1", "EFT screenshots folder")
+        ui.kit.field(mut v, "shots", "Leave empty for the usual folder", p.shots, .Dark, { move c => Msg.Type { which: .Shots, change: c } })
+        if f.stats.shots_found { told(mut v, "s", "Folder found. Bind a screenshot key in EFT (Settings → Controls).", true) }
+        else { told(mut v, "s", "Folder not found. It is usually Documents\\Escape From Tarkov\\Screenshots.", false) }
+        switch_row(mut v, "delete", "Delete each screenshot after reading its position", p.draft.delete_shots, .DeleteShots)
+        hint(mut v, "l2", "EFT logs folder")
+        ui.kit.field(mut v, "logs", "Leave empty to find it automatically", p.logs, .Dark, { move c => Msg.Type { which: .Logs, change: c } })
+        if f.stats.session.is_empty() { told(mut v, "g", "Game logs not found. Type the path of the Logs folder in the game folder.", false) }
+        else { told(mut v, "g", "Reading ${f.logs_dir}", true) }
+    }
+
+    heading(mut v, "auto", "Automatic actions")
+    v.col("autos", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+        switch_row(mut v, "tick", "Tick a task when you accept it in the game, and untick it when you complete or fail it", p.draft.auto_tick, .AutoTick)
+        switch_row(mut v, "map", "Select the map when a raid loads", p.draft.auto_map, .AutoMap)
+        switch_row(mut v, "view", "Open the Map tab when a raid loads, and go back to the Tasks tab after it", p.draft.auto_view, .AutoView)
+    }
+
+    heading(mut v, "others", "Other devices")
+    v.col("lan", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+        switch_row(mut v, "on", "Show the map on a phone or laptop in your home network", p.draft.lan, .Lan)
+        if !f.config.lan { hint(mut v, "off", "Off: only this PC can open the page. On: a device in your network can open it too, with a key. The page with only the map needs no key.") }
+        else if !f.lan_error.is_empty() { told(mut v, "bad", "Not open: ${f.lan_error}", false) }
+        else if !f.lan_open { hint(mut v, "wait", "Opening…") }
+        else if f.addresses.is_empty() { told(mut v, "none", "This PC has no address in a home network.", false) }
+        else {
+            let first = "http://${f.addresses[0]}:${lan_port(f.port)}"
+            shared(mut v, "all", "All tabs", first)
+            shared(mut v, "key", "Key for all tabs", f.config.lan_key)
+            shared(mut v, "mini", "Only the map", "$first/mini")
+            hint(mut v, "open", "The page with only the map needs no key: any device in your network can see your position and task locations there, but cannot change anything.")
+            if f.addresses.len() > 1 {
+                let rest = ""
+                for i in 1..f.addresses.len() { rest.push("${if i > 1 { " or " } else { "" }}${f.addresses[i]}") }
+                hint(mut v, "rest", "If the address does not answer, try $rest.")
+            }
+            hint(mut v, "wall", "The first time, Windows asks about the firewall: allow private networks.")
+            v.row("n", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "new", "New key", .Secondary, .NewKey)
+                hint(mut v, "h", "Devices that have the old key must type the new one.")
+            }
+        }
+    }
+
+    heading(mut v, "updates", "Updates")
+    v.col("updatebox", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+        switch_row(mut v, "auto", "Look for a new version on GitHub when the app starts", p.draft.auto_update, .AutoUpdate)
+        if f.update == "error" { told(mut v, "line", f.update_line(), false) } else { hint(mut v, "line", f.update_line()) }
+        v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            button(mut v, "check", "Check for updates", .Secondary, .Do(.CheckUpdate))
+            button(mut v, "git", "GitHub page", .Secondary, .Page("https://github.com/smasimar/raid-task-map"))
+            button(mut v, "notes", if p.notes_open { "Hide the patch notes" } else { "Patch notes" }, .Secondary, .ShowNotes)
+        }
+        if p.notes_open { patch_notes(p, mut v) }
+    }
+}
+
+/// An address or a key to type on another device.
+priv fn shared(mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => hint(mut v, "t", name) }
+        v.text("v", value, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+        button(mut v, "copy", "Copy", .Ghost, .Copy(value.clone()))
+    }
+}
+
+priv fn patch_notes(p: Panel, mut v: ui.View<Msg>) {
+    let .Some(n) = p.notes else {
+        hint(mut v, "wait", "Loading…")
+        return
+    }
+    if !n.fault.is_empty() { told(mut v, "fault", n.fault, false) }
+    else if n.notes.is_empty() { hint(mut v, "none", "There are no releases.") }
+    for i in 0..n.notes.len() {
+        let r = n.notes[i]
+        let mark = if r.version == VERSION { "  (installed)" } else if later_version(r.version, VERSION) { "  (new)" } else { "" }
+        v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+        if !r.notes.is_empty() { hint(mut v, "b$i", r.notes) }
+    }
+}
+
+priv fn stat_card(mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    v.col(key, ui.Box { gap: 2.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "k", name)
+        v.text("v", value, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) }))
+    }
+}
+
+priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
+    let f = p.now
+    let t = ui.Theme.dark()
+    v.row("cards", ui.Box { gap: 8.0 }) { mut v =>
+        stat_card(mut v, "mode", "Game mode", mode_name(if f.game_mode.is_empty() { f.mode } else { f.game_mode }))
+        stat_card(mut v, "lines", "Log lines read", "${f.stats.lines}")
+        stat_card(mut v, "wait", "Changes waiting", "${f.pending}")
+        stat_card(mut v, "left", "Writes left today", if f.left.is_empty() { "Not known" } else { f.left })
+    }
+    heading(mut v, "links", "Connections")
+    let rows = f.links()
+    for i in 0..rows.len() {
+        let l = rows[i]
+        let ink = match l.health {
+            .Good => paint_of(OK_INK)
+            .Wait => paint_of(WAIT_INK)
+            .Fail => paint_of(BAD_INK)
+            .Off => t.muted
+        }
+        v.row("link$i", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
+            v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(t.text) })) }
+            v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
+            if !l.load.is_empty() { button(mut v, "load", "Download now", .Ghost, .Do(.Load { what: l.load.clone(), mode: f.mode.clone() })) }
+            inked(mut v, "word", l.word, ink)
+        }
+    }
+    v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        heading(mut v, "h", "Activity")
+        v.space()
+        button(mut v, "copy", "Copy", .Ghost, .CopyActivity)
+        button(mut v, "logs", "Open logs folder", .Ghost, .OpenLogs)
+    }
+    v.col("activity", ui.Box { gap: 3.0, style: plate(mut v) }) { mut v =>
+        if f.activity.is_empty() { hint(mut v, "none", "Nothing yet.") }
+        for i in 0..f.activity.len() {
+            let h = f.activity[i]
+            inked(mut v, "l$i", "${clock_of(h.time)}  ${h.kind}  ${h.text}", if h.bad { paint_of(BAD_INK) } else { t.muted })
+        }
+    }
+}
+
+priv const LINKS: [(str, str); 8] = [
+    ("GPL-3.0", "https://www.gnu.org/licenses/gpl-3.0.html"),
+    ("tarkov.dev", "https://tarkov.dev"),
+    ("CC BY-NC-SA 4.0", "https://creativecommons.org/licenses/by-nc-sa/4.0/"),
+    ("TarkovTracker", "https://tarkovtracker.org"),
+    ("TarkovMonitor", "https://github.com/the-hideout/TarkovMonitor"),
+    ("Leaflet", "https://leafletjs.com"),
+    ("Blood", "https://github.com/anomalyco/blood"),
+    ("Source code", "https://github.com/smasimar/raid-task-map"),
+]
+
+priv fn about_page(mut v: ui.View<Msg>) {
+    heading(mut v, "about", "About, credits and licenses")
+    v.col("aboutbox", ui.Box { gap: 9.0, style: plate(mut v) }) { mut v =>
+        hint(mut v, "a", "Raid Task Map $VERSION is free software under the GNU General Public License, version 3. It comes with no warranty.")
+        hint(mut v, "b", "Maps: tarkov.dev and their authors (Shebuka and others), CC BY-NC-SA 4.0. Their license does not allow commercial use or use in cheat software. Game data: the tarkov.dev API. Task progress: TarkovTracker.org.")
+        hint(mut v, "c", "Game log reading is ported from TarkovMonitor (GPL-3.0). Map library: Leaflet (BSD 2-Clause). Made with the Blood language and its libraries (MIT).")
+        for half in 0..2u64 {
+            v.row("web$half", ui.Box { gap: 6.0 }) { mut v =>
+                for i in half * 4..half * 4 + 4 { button(mut v, "w$i", LINKS[i].0, .Secondary, .Page(LINKS[i].1.clone())) }
+            }
+        }
+        hint(mut v, "d", "Not affiliated with or approved by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited. This app reads only the log files of the game and the names of your screenshots. The license agreement of the game does not give permission for tools that do this; use the app at your own risk.")
+    }
+}
+
+// ---------------------------------------------------------------- the loop
+
+/// Shows the window until it is closed or the program must stop.
+pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.Channel<Chore>, notes: std.sync.Channel<Noted>)
+    needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { NoFile }
+{
+    let sh = ui.Window.open(WIDTH, HEIGHT, "Raid Task Map", .Dark, .Standard { min_w_pt: 520.0, min_h_pt: 360.0 })
+    if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
+    let p = Panel.new(look(desk))
+    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText {}
+    let looked = ""
+    let named = false
+    let next: f64 = 0.0
+    loop {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+        if !sh.poll_inputs_with(8u64, mut into, mut w, mut p, text, draw, on) { break }
+        if desk.with_mutex({ c => c.stop }) { break }
+        let asks: Vec<Ask> = []
+        std.mem.swap(mut asks, mut p.asks)
+        for one in asks {
+            do_ask(desk, mut p, chores, one)
+            next = 0.0
+        }
+        let got: Vec<Noted> = []
+        notes.drain(mut got)
+        for one in move got {
+            p.notes = .Some(move one)
+            w.invalidate()
+        }
+        let now = utc_now()
+        if now >= next {
+            next = now + 0.5
+            p.hear(look(desk))
+            if p.now.mode != looked {
+                looked = p.now.mode.clone()
+                let _ = chores.send(.Look { mode: looked.clone() })
+            }
+            if p.now.nameless && !named {
+                named = true
+                let _ = chores.send(.TaskNames)
+            }
+            w.invalidate()
+        }
+        let kind = w.step_host_with(p, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    }
+    sh.close()
+}
+
+priv fn do_ask(desk: std.sync.Shared<std.sync.Mutex<Core>>, mut p: Panel, chores: std.sync.Channel<Chore>, one: Ask) needs { Win, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let now = utc_now()
+    match one {
+        .Save => {
+            save_settings(desk, p.choices(), now)
+            p.now = look(desk)
+            p.fill()
+            if p.now.broken { p.tell("config.json is not valid, so the settings are used but not saved. Correct or delete the file, and start again.", true) } else { p.tell("Saved.", false) }
+            // a new token can have other rights
+            let _ = chores.send(.Look { mode: p.now.mode.clone() })
+        }
+        .NewKey => {
+            change_key(desk, now)
+            p.tell("There is a new key.", false)
+        }
+        .Page(url) => if !open_page(url) { p.tell("Cannot open the web page.", true) }
+        .Copy(words) => if copy_text(words) { p.tell("Copied.", false) } else { p.tell("Cannot use the clipboard.", true) }
+        .OpenLogs => if !open_folder(p.now.logs_dir) { p.tell("The Logs folder of the game was not found.", true) }
+        .Do(chore) => { let _ = chores.send(chore.clone()) }
+        .Restart => { let _ = restart(desk) }
+    }
+}

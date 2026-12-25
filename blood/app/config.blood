@@ -12,6 +12,9 @@ pub struct Config {
     @std.Json(rename: "deleteScreenshots") delete_shots: bool = false
     @std.Json(rename: "logsDir") logs_dir: str = ""
     @std.Json(rename: "autoTick") auto_tick: bool = true
+    /// What the pages do when a raid loads.
+    @std.Json(rename: "autoMap") auto_map: bool = true
+    @std.Json(rename: "autoView") auto_view: bool = true
     @std.Json(rename: "writeTT") write_tracker: bool = false
     @std.Json(rename: "autoUpdate") auto_update: bool = true
     /// Other devices in the home network can open the page, with this key.

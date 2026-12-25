@@ -6,6 +6,7 @@ priv const HELP: str = "Raid Task Map
   --port N         the port of the page (3000). Other devices use the next one.
   --dir FOLDER     the folder of config.json, state.json and cache (the folder of the program)
   --no-browser     do not open the page
+  --no-window      run only the server, for tests
   --no-update      do not look for a new version at the start
   --lan-local      the server for other devices answers only this PC, for tests
   --page FILE      show this index.html, for work on the page
@@ -17,11 +18,11 @@ pub fn main() -> u8 {
         // only a stand-in on this computer can use plain HTTP
         let local = is_local(option_after("--tracker") ?? "") || is_local(option_after("--updates") ?? "")
         let web = http.ClientFetchConfig { allow_http: local, allow_private_ips: local, ..http.ClientFetchConfig.default() }
-        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Redirects(http.RedirectConfig {}), http.Client.Decompress(64 * 1024 * 1024), Win } {
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(web), http.Client.Redirects(http.RedirectConfig {}), http.Client.Decompress(64 * 1024 * 1024), ui.WindowHost, Win } {
             start() catch { e => {
                 std.sys.Stdio.eprintln(e.why)
-                // after a double click the console closes at once
-                if !has_option("--no-browser") { show_fault(e.why) }
+                // the program has no console
+                if !has_option("--no-window") { show_fault(e.why) }
                 1u8
             } }
         }
@@ -31,11 +32,12 @@ pub fn main() -> u8 {
 priv fn is_local(url: str) -> bool { url.starts_with("http://127.0.0.1:") }
 
 priv fn start() -> u8
-    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, Win }
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, ui.WindowHost, Win }
     fails { NoFile }
 {
     if has_option("--help") {
         say(HELP)
+        show_help(HELP)
         return 0
     }
     check_options()?
@@ -62,30 +64,55 @@ priv fn start() -> u8
     let desk = std.sync.Shared.new_mutex(load_core(exe, port, page))
     // the program before the last update
     std.sys.Fs.remove("$exe.old") catch { _ => () }
-    say("Raid Task Map $VERSION runs at $url\nClose this window to stop it.")
+    say("Raid Task Map $VERSION runs at $url")
     if !has_option("--no-browser") { let _ = open_page(url) }
     let look = desk.with_mutex { c => c.config.auto_update } && !has_option("--no-update")
+    let chores = std.sync.Channel.unbounded<Chore>()
+    let notes = std.sync.Channel.unbounded<Noted>()
     let why = ""
+    let ended = ""
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         jobs.push(fork { watch(desk) })
         jobs.push(fork { send_changes(desk) })
         jobs.push(fork { serve_others(desk) })
         if look { jobs.push(fork { check_update(desk) }) }
-        why = try {
-            serve(desk, false, listener)?
-            ""
-        } catch { e => e.why.clone() }
+        jobs.push(fork { do_chores(desk, chores, notes) })
+        // the window belongs to this thread, so the server gets its own
+        let server = fork { serve_here(desk, listener) }
+        if !has_option("--no-window") {
+            why = try {
+                run_window(desk, chores, notes)?
+                ""
+            } catch { e => e.why.clone() }
+            desk.with_mutex { c => c.stop = true }
+        }
+        ended = server.join_ok()
         desk.with_mutex { c => c.stop = true }
         for one in move jobs { let _ = std.tasks.Task.join(move one) }
     }
+    std.sync.Channel.release(move chores)
+    std.sync.Channel.release(move notes)
     std.sys.Net.close_quiet(move listener)
     let again = desk.with_mutex { c => c.restart }
     std.sync.Shared.release_mutex(move desk)
-    if !why.is_empty() { fail NoFile { why: "The server stopped: $why" } }
+    if !why.is_empty() { fail NoFile { why: move why } }
+    if !ended.is_empty() { fail NoFile { why: "The server stopped: $ended" } }
     // the page that asked for the restart loads again by itself
     if again && !start_program(exe, "--no-browser${same_options()}") { fail NoFile { why: "Could not start the new version. Start it by hand." } }
     0
+}
+
+/// Serves the pages of this PC. The answer is the fault, or "". The window closes when this ends.
+priv fn serve_here(desk: std.sync.Shared<std.sync.Mutex<Core>>, listener: std.os.Fd) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, Win }
+{
+    let why = try {
+        serve(desk, false, listener)?
+        ""
+    } catch { e => e.why.clone() }
+    desk.with_mutex { c => c.stop = true }
+    why
 }
 
 priv fn load_core(exe: str, port: u16, page: str) -> Core needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win } {
@@ -113,8 +140,8 @@ priv fn load_core(exe: str, port: u16, page: str) -> Core needs { std.sys.Fs, st
     c.renew.url = option_after("--updates") ?? RELEASES_URL
     c.renew.exe = exe.clone()
     c.renew.started = now
-    if broken { c.note(now, "settings", "config.json is not valid, so the settings are the usual ones and are not saved", true, "") }
-    if !why.is_empty() { c.note(now, "tasks", why, true, "") }
+    if broken { c.note(now, "settings", "config.json is not valid, so the settings are the usual ones and are not saved", true) }
+    if !why.is_empty() { c.note(now, "tasks", why, true) }
     move c
 }
 
@@ -146,7 +173,7 @@ priv fn check_options() needs { std.sys.Env } fails { NoFile } {
         if has(WITH_VALUE, word) {
             if std.sys.Env.arg(n) is .None { fail NoFile { why: "$word needs a value" } }
             n += 1
-        } else if word != "--no-browser" && word != "--no-update" && word != "--lan-local" { fail NoFile { why: "unknown option $word\n\n$HELP" } }
+        } else if word != "--no-browser" && word != "--no-window" && word != "--no-update" && word != "--lan-local" { fail NoFile { why: "unknown option $word\n\n$HELP" } }
     }
 }
 
@@ -154,6 +181,7 @@ priv fn check_options() needs { std.sys.Env } fails { NoFile } {
 priv fn same_options() -> str needs { std.sys.Env } {
     let out = ""
     for name in WITH_VALUE { if option_after(name) is .Some(v) { out.push(" $name \"$v\"") } }
+    if has_option("--no-window") { out.push(" --no-window") }
     if has_option("--no-update") { out.push(" --no-update") }
     move out
 }

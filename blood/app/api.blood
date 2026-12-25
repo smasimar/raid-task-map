@@ -8,19 +8,19 @@ priv const FORCED_AGE: f64 = 5.0
 priv const CRAFTS_AGE: f64 = 28_800.0
 priv const STORY_AGE: f64 = 86_400.0
 
-pub const GET_PATHS: [str; 14] = [
-    "/", "/index.html", "/maps.json", "/api/app", "/api/config", "/api/state", "/api/quests", "/api/writes", "/api/status"
-    "/api/progress", "/api/crafts", "/api/story", "/api/update", "/api/update/notes"
+pub const GET_PATHS: [str; 12] = [
+    "/", "/index.html", "/maps.json", "/api/app", "/api/config", "/api/state", "/api/quests", "/api/writes"
+    "/api/progress", "/api/crafts", "/api/story", "/api/update"
 ]
 /// The page with only the map, and the little that it reads. These need no key, so an answer here has
 /// no name, no text of yours, no settings, and nothing that changes something.
 pub const MINI_PATHS: [str; 7] = ["/mini", "/mini/", "/mini/maps.json", "/mini/config", "/mini/state", "/mini/quests", "/mini/progress"]
-pub const POST_PATHS: [str; 14] = [
-    "/api/config", "/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"
-    "/api/past-logs", "/api/open-logs", "/api/update/check", "/api/update/apply", "/api/update/restart"
+pub const POST_PATHS: [str; 11] = [
+    "/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"
+    "/api/past-logs", "/api/update/apply", "/api/update/restart"
     "/api/test-position", "/api/test-task", "/api/test-game"
 ]
-/// What another device can change: your progress and your lists, not the settings of the PC.
+/// What another device can change: your progress and your lists.
 pub const REMOTE_POSTS: [str; 5] = ["/api/progress/task", "/api/progress/objective", "/api/progress/level", "/api/quests", "/api/story"]
 
 pub struct Reply { status: u16, body: str, kind: str = "application/json; charset=utf-8", stale: bool = false }
@@ -66,30 +66,18 @@ pub fn answer_get(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool, pat
             if all.status == 200 { Reply { status: 200, body: mini_progress(all.body), stale: all.stale } } else { fault(all.status, "no progress") }
         }
         "/api/writes" => ok(desk.with_mutex { c => c.writes_json() })
-        "/api/status" => {
-            let now = utc_now()
-            let mode = desk.with_mutex { c => c.mode() }
-            look_up(desk, "crafts", mode)
-            look_up(desk, "story", mode)
-            ok(desk.with_mutex { c => c.status_json(now, remote) })
-        }
-        "/api/progress" => progress(desk, query_value(query, "force") == "1")
+        "/api/progress" => progress(desk, false)
         "/api/update" => ok(desk.with_mutex { c => c.update_json() })
-        "/api/update/notes" => {
-            let url = desk.with_mutex { c => c.renew.url.clone() }
-            let notes = notes_json(url) catch { e => return fault(502, "Could not load the patch notes: ${e.why}") }
-            ok(notes)
-        }
         "/api/crafts" => {
             let mode = query_value(query, "mode")
             if !has(MODES, mode) { return fault(400, "unknown game mode") }
-            let data = saved(desk, "crafts", mode, query_value(query, "force") == "1") catch { e => return fault(502, "Could not load the crafts from tarkov.dev: ${e.why}") }
+            let data = saved(desk, "crafts", mode, false) catch { e => return fault(502, "Could not load the crafts from tarkov.dev: ${e.why}") }
             ok(data)
         }
         "/api/story" => {
             let mode = query_value(query, "mode")
             if !has(MODES, mode) { return fault(400, "unknown game mode") }
-            let data = saved(desk, "story", mode, query_value(query, "force") == "1") catch { e => return fault(502, "Could not load the story chapters from TarkovTracker.org: ${e.why}") }
+            let data = saved(desk, "story", mode, false) catch { e => return fault(502, "Could not load the story chapters from TarkovTracker.org: ${e.why}") }
             let marks = desk.with_mutex { c => c.story_marks(mode) }
             ok("${data[0..data.len() - 1]},$marks,\"routes\":$DATA_ROUTES}")
         }
@@ -122,51 +110,32 @@ pub fn mini_event(event: str) -> Option<str> {
     .None
 }
 
-/// The settings for the page. Another device gets no paths, keys or parts of a token.
-fn config_json(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool) -> str needs { http.Client, std.sys.Fs } {
-    let (token, url, asked) = desk.with_mutex { c =>
-        let token = c.token(c.mode())
-        (token.clone(), c.tracker_url.clone(), !c.config.write_tracker || token.is_empty() || c.rights.contains(token))
-    }
-    // the check costs one request, so it is made only when the changes are sent
-    if !asked { if ask_rights(url, token) is .Some(can) { desk.with_mutex { c => c.rights.insert(token.clone(), can) } } }
-    let (shots, logs) = desk.with_mutex { c => (c.shots_dir(), c.logs_dir()) }
-    let shots_there = is_folder(shots)
-    let logs_there = is_folder(logs)
+/// What a page must know of the settings: no paths, no keys and no part of a token.
+fn config_json(desk: std.sync.Shared<std.sync.Mutex<Core>>, remote: bool) -> str needs { http.Client } {
+    know_rights(desk)
     desk.with_mutex { c =>
         let g = c.config
         let mode = c.mode()
-        let hints = ""
-        for (m, t) in g.tokens.entries() {
-            if !hints.is_empty() { hints.push(",") }
-            hints.push("${quoted(m)}:${quoted(if remote { "saved" } else { token_hint(t) })}")
-        }
+        let token = c.token(mode)
+        let modes: Vec<str> = []
+        for (m, _) in g.tokens.entries() { modes.push("${quoted(m)}:\"saved\"") }
         let can = if g.write_tracker && c.rights.lookup(token) is .Some(yes) { "$yes" } else { "null" }
-        let both = "\"hasToken\":${!token.is_empty()},\"gameMode\":${quoted(mode)},\"tokens\":{$hints},\"deleteScreenshots\":${g.delete_shots},\"autoTick\":${g.auto_tick},\"writeTT\":${g.write_tracker},\"autoUpdate\":${g.auto_update},\"canWrite\":$can,\"screenshotsDirExists\":$shots_there,\"logsDirExists\":$logs_there"
-        if remote { return "{$both,\"remote\":true,\"tokenHint\":\"\",\"screenshotsDir\":\"\",\"logsDir\":\"\",\"logsDirActive\":\"\"}" }
-        let urls: Vec<str> = []
-        for a in c.addresses { urls.push(quoted("http://$a:${lan_port(c.port)}/")) }
-        "{$both,\"remote\":false,\"tokenHint\":${quoted(if token.is_empty() { "" } else { token_hint(token) })},\"screenshotsDir\":${quoted(shots)},\"logsDir\":${quoted(g.logs_dir)},\"logsDirActive\":${quoted(logs)},\"lan\":{\"on\":${g.lan},\"open\":${c.lan_open},\"key\":${quoted(g.lan_key)},\"urls\":[${with_commas(urls)}],\"error\":${quoted(c.lan_error)}}}"
+        "{\"hasToken\":${!token.is_empty()},\"gameMode\":${quoted(mode)},\"tokens\":{${with_commas(modes)}},\"writeTT\":${g.write_tracker},\"canWrite\":$can,\"autoMap\":${g.auto_map},\"autoView\":${g.auto_view},\"remote\":$remote}"
     }
+}
+
+/// Asks TarkovTracker one time what the present token may do. The check costs one request, so it is
+/// made only when the changes are sent.
+fn know_rights(desk: std.sync.Shared<std.sync.Mutex<Core>>) needs { http.Client } {
+    let (token, url, known) = desk.with_mutex { c =>
+        let token = c.token(c.mode())
+        (token.clone(), c.tracker_url.clone(), !c.config.write_tracker || token.is_empty() || c.rights.contains(token))
+    }
+    if !known { if ask_rights(url, token) is .Some(can) { desk.with_mutex { c => c.rights.insert(token.clone(), can) } } }
 }
 
 /// Other devices use the next port: so the server always knows whether a request comes from the PC.
 pub fn lan_port(port: u16) -> u16 { if port < 65_535 { port + 1 } else { port - 1 } }
-
-fn Core.status_json(c: Core, now: f64, remote: bool) -> str {
-    let s = c.stats
-    let mode = c.mode()
-    let token = c.token(mode)
-    let can = if c.rights.lookup(token) is .Some(yes) { "$yes" } else { "null" }
-    let shot = if s.shot_time > 0.0 { time_or_null(s.shot_time) } else if c.position == "null" { "null" } else { raw_of(std.json.Cursor.new(std.bytes.of_str(c.position)), "time", "null") }
-    let good = if s.tracker_ok is .Some(yes) { "$yes" } else { "null" }
-    "{\"logLines\":${s.lines},\"logSeen\":${time_or_null(s.seen)},\"logFiles\":${s.files},\"session\":${text_or_null(s.session)},\"logsFound\":${!s.session.is_empty()},\"shotsFound\":${s.shots_found},\"shotTime\":$shot,\"trackerTime\":${time_or_null(s.tracker_time)},\"trackerOk\":$good,\"trackerError\":${text_or_null(s.tracker_error)},\"now\":$now,\"mode\":${quoted(mode)},\"hasToken\":${!token.is_empty()},\"writeTT\":${c.config.write_tracker},\"canWrite\":$can,\"writes\":${c.writes_json()},\"game\":${c.game},\"logsDir\":${quoted(if remote { "" } else { c.logs_dir() })},\"activity\":[${with_commas(c.activity)}],\"flea\":${saved_status(c.crafts.lookup(mode), CRAFTS_AGE)},\"story\":${saved_status(c.story.lookup(mode), STORY_AGE)}}"
-}
-
-priv fn saved_status(s: Option<Saved>, age: f64) -> str {
-    let .Some(d) = s else { return "{\"busy\":false,\"maxAge\":$age,\"error\":null,\"errorTime\":null}" }
-    "{\"busy\":${d.busy},\"maxAge\":$age,\"error\":${text_or_null(d.error)},\"errorTime\":${time_or_null(d.error_time)}${d.counts}}"
-}
 
 // ---------------------------------------------------------------- saved data: crafts and story
 
@@ -196,7 +165,7 @@ fn counts_of(what: str, body: str, fetched: f64) -> str {
 }
 
 /// Reads the file of an earlier download, one time.
-priv fn look_up(desk: std.sync.Shared<std.sync.Mutex<Core>>, what: str, mode: str) needs { std.sys.Fs } {
+fn look_up(desk: std.sync.Shared<std.sync.Mutex<Core>>, what: str, mode: str) needs { std.sys.Fs } {
     let looked = desk.with_mutex { c => c.book(what, mode).looked }
     if looked { return }
     let read: Option<Vec<u8>> = try { std.sys.Fs.read("cache/$what-$mode.json")? }
@@ -291,7 +260,7 @@ fn progress(desk: std.sync.Shared<std.sync.Mutex<Core>>, force: bool) -> Reply n
         let (turn, reply, token, mode, url, etag) = desk.with_mutex { c =>
             let mode = c.mode()
             let token = c.token(mode)
-            if token.is_empty() { return (0u64, fault(400, "No TarkovTracker token set. Open Settings and paste your token."), "", "", "", "") }
+            if token.is_empty() { return (0u64, fault(400, "No TarkovTracker token set. Paste your token in the Raid Task Map window."), "", "", "", "") }
             if c.progress.busy { return (2u64, ok(""), "", "", "", "") }
             let kept = c.progress.token == token && !c.progress.body.is_empty()
             if kept && now - c.progress.time < age { return (0u64, c.shown_progress(mode, false), "", "", "", "") }
@@ -367,10 +336,6 @@ pub fn answer_post(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, body:
     if !(kind is .Some(k) && k is .Object) { return fault(400, "bad json") }
     let now = utc_now()
     match path {
-        "/api/config" => {
-            save_settings(desk, c, now)
-            ok(config_json(desk, false))
-        }
         "/api/progress/task" | "/api/progress/objective" | "/api/progress/level" => change_progress(desk, path, c, now)
         "/api/quests" => {
             let mode = text_of(c, "mode")
@@ -404,23 +369,8 @@ pub fn answer_post(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, body:
             })
         }
         "/api/past-logs" => read_past(desk, flag(c, "apply"), now)
-        "/api/open-logs" => {
-            let dir = desk.with_mutex { d => d.logs_dir() }
-            if dir.is_empty() || !open_folder(dir) { return fault(404, "The game's Logs folder was not found.") }
-            ok("{\"opened\":${quoted(dir)}}")
-        }
         "/api/update/restart" => {
-            let done = desk.with_mutex { d =>
-                if d.renew.state != "updated" { return false }
-                d.restart = true
-                d.stop = true
-                true
-            }
-            if done { Reply { status: 202, body: "{\"restarting\":true}" } } else { fault(409, "There is no installed update.") }
-        }
-        "/api/update/check" => {
-            check_update(desk)
-            Reply { status: 202, body: desk.with_mutex { d => d.update_json() } }
+            if restart(desk) { Reply { status: 202, body: "{\"restarting\":true}" } } else { fault(409, "There is no installed update.") }
         }
         "/api/update/apply" => {
             install_update(desk)
@@ -473,7 +423,7 @@ pub fn answer_post(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, body:
 
 priv fn change_progress(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, c: std.json.Cursor, now: f64) -> Reply needs { std.sys.Fs } {
     let mode = desk.with_mutex { d => if d.config.write_tracker && !d.token(d.mode()).is_empty() { d.mode() } else { "" } }
-    if mode.is_empty() { return fault(409, "Sending progress to TarkovTracker is off. Set it on in Settings.") }
+    if mode.is_empty() { return fault(409, "Sending progress to TarkovTracker is off. Set it on in the Raid Task Map window.") }
     let id = text_of(c, "id").trim().clone()
     let what: Update = if path == "/api/progress/level" {
         let n: Option<i64> = try { c.field("level")?.as_i64()? }
@@ -497,48 +447,6 @@ priv fn change_progress(desk: std.sync.Shared<std.sync.Mutex<Core>>, path: str, 
         d.queue(now, mode, what.clone())
         d.writes_json()
     })
-}
-
-priv fn save_settings(desk: std.sync.Shared<std.sync.Mutex<Core>>, c: std.json.Cursor, now: f64) needs { std.sys.Fs, std.sys.Random } {
-    let fresh = new_key()
-    desk.with_mutex { d =>
-        if child_of(c, "screenshotsDir") is .Some(_) { d.config.shots_dir = text_of(c, "screenshotsDir").trim().clone() }
-        if child_of(c, "logsDir") is .Some(_) { d.config.logs_dir = text_of(c, "logsDir").trim().clone() }
-        // an empty field keeps the saved tokens; a token is saved for the mode of its prefix
-        let token = text_of(c, "token").trim().clone()
-        if !token.is_empty() {
-            let mode = mode_of_token(token)
-            d.config.mode = mode.clone()
-            d.config.tokens.insert(move mode, move token)
-        }
-        let mode = text_of(c, "mode")
-        if d.config.tokens.contains(mode) { d.config.mode = move mode }
-        let _ = d.config.tokens.remove(text_of(c, "removeToken"))
-        if child_of(c, "deleteScreenshots") is .Some(_) { d.config.delete_shots = flag(c, "deleteScreenshots") }
-        if child_of(c, "autoTick") is .Some(_) { d.config.auto_tick = flag(c, "autoTick") }
-        if child_of(c, "writeTT") is .Some(_) { d.config.write_tracker = flag(c, "writeTT") }
-        if child_of(c, "autoUpdate") is .Some(_) { d.config.auto_update = flag(c, "autoUpdate") }
-        if child_of(c, "lan") is .Some(_) { d.config.lan = flag(c, "lan") }
-        if d.config.lan && d.config.lan_key.is_empty() || flag(c, "newLanKey") { d.config.lan_key = fresh.clone() }
-        d.progress.body = ""
-        d.progress.time = 0.0
-        d.save_config(now)
-        // the pages on other devices show the new settings too
-        d.publish("{\"type\":\"config\"}")
-    }
-}
-
-/// Ten letters and digits that are easy to tell apart: about 49 bits. "" when Windows gives no
-/// random numbers; then no device can enter.
-priv fn new_key() -> str needs { std.sys.Random } {
-    let marks = "abcdefghjkmnpqrstuvwxyz23456789"
-    let raw = std.sys.Random.bytes(10) catch { _ => return "" }
-    let out = ""
-    for b in raw {
-        let i = (b % 31).to_u64()
-        out.push(marks[i..i + 1])
-    }
-    move out
 }
 
 /// With `apply` false this only reports what the old logs say.

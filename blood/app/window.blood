@@ -288,7 +288,8 @@ priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
             .Fail => paint_of(BAD_INK)
             .Off => t.muted
         }
-        v.row("link$i", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
+        // the height of a button, so that the rows with and without one are the same
+        v.row("link$i", ui.Box { h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
             v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(t.text) })) }
             v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
@@ -296,8 +297,8 @@ priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
             inked(mut v, "word", l.word, ink)
         }
     }
-    v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        heading(mut v, "h", "Activity")
+    v.row("act", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("h", "Activity", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
         v.space()
         button(mut v, "copy", "Copy", .Secondary, .CopyActivity)
         button(mut v, "logs", "Open logs folder", .Secondary, .OpenLogs)

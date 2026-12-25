@@ -17,3 +17,6 @@ cache/
 .blood/
 # made by blood/embed.py from the page and the JSON files
 blood/app/data.blood
+# the program, when it runs from this folder
+/raid-task-map.exe
+/raid-task-map.exe.old

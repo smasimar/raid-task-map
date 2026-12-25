@@ -382,7 +382,7 @@ priv fn GameState.take_transit(mut g: GameState, move id: str, count: u64) {
     g.transit = .Some((move id, count))
 }
 
-priv fn read_task(e: Entry, mode: str) -> Option<TaskNote> {
+priv fn read_note(e: Entry, mode: str) -> Option<TaskNote> {
     let root = std.json.Value.parse(e.body) catch { _ => return .None }
     let .Some(m) = root.get_view("message") else { return .None }
     let kind: i64 = 0
@@ -446,7 +446,7 @@ pub fn GameState.handle(mut g: GameState, e: Entry) -> Change {
     } else if t.contains("Got notification | UserMatchOver") {
         g.end_raid(e.time)
     } else if t.contains("Got notification | ChatMessageReceived") {
-        task = read_task(e, g.mode)
+        task = read_note(e, g.mode)
     }
     if !(raid.phase is .Idle) && g.raid.phase is .Idle { g.insured = false }   // the next raid needs its own request
     Change { game: g.mode != mode || g.raid != raid, task: move task }
@@ -497,6 +497,59 @@ pub fn newest_session(logs: str) -> str needs { std.sys.Fs } {
         }
     }
     best
+}
+
+/// Local clock seconds in UTC.
+pub fn to_utc(local: f64) -> f64 needs { std.sys.Clock } {
+    let guess = std.time.Timestamp { ns: (local * 1_000_000_000.0).to_i64() }
+    let first = std.sys.Clock.zone_offset(guess) catch { _ => 0 }
+    // the offset at that time, which is not today's offset after a clock change
+    let near = std.time.Timestamp { ns: ((local - first.to_f64()) * 1_000_000_000.0).to_i64() }
+    let offset = std.sys.Clock.zone_offset(near) catch { _ => first }
+    local - offset.to_f64()
+}
+
+/// What the task messages of all sessions say in the end, for one game mode.
+@derive(Eq, Show)
+pub struct Net { mode: str, started: Vec<str>, ended: Vec<str> }
+
+/// `last` is the time of the last message, in UTC.
+pub struct Past { messages: u64, last: f64, nets: Vec<Net> }
+
+/// `mode` is for messages with no game mode.
+pub fn past_changes(logs: str, mode: str) -> Past needs { std.sys.Fs, std.sys.Clock } {
+    let notes: Vec<TaskNote> = []
+    let all = std.sys.Fs.list(logs) catch { _ => [] }
+    for one in all {
+        if !(one.kind is .Dir) || !one.name.starts_with("log_") || folder_numbers(one.name).len() < 6 { continue }
+        let state = GameState.new()
+        let session = LogFollower.new("$logs/${one.name}")
+        for e in session.read() { if state.handle(e).task is .Some(n) {
+            let named = n.clone()
+            if named.mode.is_empty() { named.mode = mode.clone() }
+            notes.push(move named)
+        } }
+    }
+    let past = net_changes(notes)
+    past.last = to_utc(past.last)
+    move past
+}
+
+pub fn net_changes(notes: [TaskNote]) -> Past {
+    let order = notes.to_vec()
+    order.sort_by { a, b => if a.time < b.time { Ordering.Less } else if a.time > b.time { Ordering.Greater } else { Ordering.Equal } }
+    let last: Map<str, u64> = Map.new()
+    for i in 0..order.len() { last.insert("${order[i].mode}/${order[i].id}", i) }
+    let nets: Vec<Net> = []
+    for i in 0..order.len() {
+        if last.lookup("${order[i].mode}/${order[i].id}") != .Some(i) { continue }
+        let at: Option<u64> = .None
+        for n in 0..nets.len() { if nets[n].mode == order[i].mode { at = .Some(n) } }
+        let n = at ?? nets.len()
+        if n == nets.len() { nets.push(Net { mode: order[i].mode.clone(), started: [], ended: [] }) }
+        if order[i].status is .Started { nets[n].started.push(order[i].id.clone()) } else { nets[n].ended.push(order[i].id.clone()) }
+    }
+    Past { messages: order.len(), last: if order.len() > 0 { order[order.len() - 1].time } else { 0.0 }, nets: move nets }
 }
 
 pub const LOG_KINDS: [str; 3] = ["application", "notifications", "backend"]

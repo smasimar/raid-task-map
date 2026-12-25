@@ -1,0 +1,281 @@
+/// The Tasks tab: the task data, the rules for its list, and clicks in the window.
+namespace raidmap
+
+priv const TASKS: str = r#"{"data":{"tasks":{
+ "debut":{"id":"debut","name":"n1","trader":"P","minPlayerLevel":1,"normalizedName":"debut","wikiLink":"https://w/Debut","objectives":[
+   {"id":"o1","description":"d1","type":"shoot","count":5,"maps":["C"]},
+   {"id":"o2","description":"d2","type":"giveItem","foundInRaid":true,"items":["bolts"],"count":2}]},
+ "check":{"id":"check","name":"n2","trader":"P","minPlayerLevel":2,"normalizedName":"check","taskRequirements":[{"task":"debut","status":["complete"]}],
+   "neededKeys":[{"map":"C","keys":["k1","k2"]}],"objectives":[
+   {"id":"o3","description":"d3","type":"visit","requiredKeys":[["k1"],["k2"]],"zones":[{"id":"z","map":"C","position":{"x":1,"y":2,"z":3}},{"id":"y","map":"W","position":{"x":1,"y":2,"z":3}}],"maps":["C","W"]}]},
+ "high":{"id":"high","name":"n3","trader":"P","minPlayerLevel":40,"normalizedName":"high","objectives":[]},
+ "meet":{"id":"meet","name":"n4","trader":"P","minPlayerLevel":1,"normalizedName":"meet","finishRewards":{"traderUnlock":["J"]},"objectives":[]},
+ "job":{"id":"job","name":"n5","trader":"J","minPlayerLevel":1,"normalizedName":"job","objectives":[{"id":"o4","description":"d4","type":"findItem","items":["x"],"foundInRaid":true},{"id":"o5","description":"d5","type":"giveItem","items":["x"],"foundInRaid":true}]},
+ "next":{"id":"next","name":"n6","trader":"P","minPlayerLevel":1,"normalizedName":"next","taskRequirements":[{"task":"check","status":["active"]}],"objectives":[]}
+}}}"#
+priv const TASKS_EN: str = r#"{"data":{"n1":"Debut","n2":"Checking","n3":"Endgame","n4":"Meet Jaeger","n5":"Jaeger Job","n6":"Follow Up",
+ "d1":"Eliminate 5 Scavs","d2":"Hand over the found in raid item: Bolts","d3":"Locate the paramedic’s office on Customs","d4":"Find the item in raid: Salewa","d5":"Hand over the found in raid item: Salewa"}}"#
+priv const GAME_MAPS: str = r#"{"data":{"maps":{"C":{"id":"C","name":"c","normalizedName":"streets-of-tarkov","locks":[{"key":"k1"}]},"W":{"id":"W","name":"w","normalizedName":"the-lab","locks":[{"key":"k2"}]}}}}"#
+priv const GAME_MAPS_EN: str = r#"{"data":{"c":"Customs","w":"Woods"}}"#
+priv const TRADERS: str = r#"{"data":{"J":{"id":"J","name":"j","normalizedName":"jaeger"},"P":{"id":"P","name":"p","normalizedName":"prapor"}}}"#
+priv const TRADERS_EN: str = r#"{"data":{"p":"Prapor","j":"Jaeger"}}"#
+priv const ITEMS_EN: str = r#"{"data":{"k1 ShortName":"Dorm 206","k2 Name":"Mill key"}}"#
+
+priv fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s).clone() }
+
+priv fn book() -> TaskBook fails { std.json.Bad } {
+    let atlas: Vec<Vec<str>> = [["streets-of-tarkov"], ["the-lab"]]
+    read_book("pve", TaskFiles {
+        tasks: bytes(TASKS), tasks_en: bytes(TASKS_EN), traders: bytes(TRADERS), traders_en: bytes(TRADERS_EN)
+        maps: bytes(GAME_MAPS), maps_en: bytes(GAME_MAPS_EN), items_en: bytes(ITEMS_EN)
+    }, atlas)?
+}
+
+priv fn names(b: TaskBook, rows: [Row]) -> str {
+    let out: Vec<str> = []
+    for r in rows { out.push(b.tasks[r.task].name.clone()) }
+    joined_with(out, ",")
+}
+
+test "texts of steps, and a hand-over step that is also the find step" {
+    let b = book()?
+    assert b.tasks[0].steps[1].line() == "FiR: Bolts"
+    assert b.tasks[4].steps[0].line() == "FiR: Salewa"
+    // this task has a find step for the item
+    assert b.tasks[4].steps[1].line() == "Hand over the found in raid item: Salewa"
+    // the text is as long as an opening, with a wide character at the cut
+    assert b.tasks[1].steps[0].line() == "Locate the paramedic’s office on Customs"
+}
+
+test "an old location goes away with its key" {
+    let b = book()?
+    let s = b.tasks[1].steps[0].clone()
+    assert s.maps == ["C"]
+    assert s.zones.len() == 1
+    assert s.keys == [["k1"]]
+    assert b.tasks[1].keys == [["k1"]]
+    assert b.map_text(b.tasks[1].places) == "Customs"
+    assert b.key_text(s.keys, [0]) == "Dorm 206"
+    // the other map of a key is named
+    assert b.key_text([["k1", "k2"]], [0]) == "Dorm 206 or Mill key (Woods)"
+}
+
+test "which tasks you can take" {
+    let b = book()?
+    let p = Progress.new()
+    p.level = 5
+    // Follow Up needs an active Checking, and that needs a completed Debut
+    assert available(b, p) == [true, false, false, true, false, false]
+    p.tasks.insert("debut", Mark { complete: true, failed: false, invalid: false })
+    assert available(b, p) == [false, true, false, true, false, true]
+    p.tasks.insert("meet", Mark { complete: true, failed: false, invalid: false })
+    p.tasks.insert("check", Mark { complete: false, failed: true, invalid: false })
+    p.level = 40
+    assert available(b, p) == [false, false, true, false, true, false]
+}
+
+test "progress from TarkovTracker" {
+    let p = read_progress(b"{\"data\":{\"playerLevel\":12,\"pmcFaction\":\"BEAR\",\"displayName\":\"T\",\"tasksProgress\":[{\"id\":\"a\",\"complete\":true}],\"taskObjectivesProgress\":[{\"id\":\"o\",\"complete\":false,\"count\":3}],\"tradersProgress\":[{\"id\":\"P\",\"level\":2,\"reputation\":0.2}]}}")?
+    assert p.level == 12 && p.faction == "BEAR"
+    assert p.is_finished("a") && !p.is_finished("b")
+    assert (p.steps.lookup("o") ?? StepMark { complete: true, count: 0 }).count == 3
+}
+
+test "the lines of a trader, filters and orders" {
+    let b = book()?
+    let m = Mine {}
+    m.list.selected = ["check", "ffffffaaaaaa"]
+    assert names(b, rows_of(b, m, Filter { who: "P" })) == "Debut,Checking,Follow Up,Meet Jaeger,Endgame"
+    assert names(b, rows_of(b, m, Filter {})) == "Checking"
+    assert unknown_tasks(b, m) == ["ffffffaaaaaa"]
+    assert names(b, rows_of(b, m, Filter { who: "all", map: .One(0) })) == "Debut,Checking"
+    assert names(b, rows_of(b, m, Filter { who: "all", map: .None })) == "Follow Up,Meet Jaeger,Endgame,Jaeger Job"
+    assert names(b, rows_of(b, m, Filter { find: "jaeger" })) == "Jaeger Job,Meet Jaeger"
+    assert names(b, rows_of(b, m, Filter { who: "all", only_active: true })) == "Checking"
+    let by_status = rows_of(b, m, Filter { who: "P", order: .Status })
+    assert by_status[0].group == "In progress"
+    assert details(b, m, 5, false) == "after: Checking"
+    let p = Progress.new()
+    p.tasks.insert("debut", Mark { complete: true, failed: false, invalid: false })
+    m.progress = .Some(move p)
+    assert names(b, rows_of(b, m, Filter { who: "P" })) == "Checking,Follow Up,Meet Jaeger,Endgame"
+}
+
+test "the last message of a task counts, for each game mode" {
+    let notes: Vec<TaskNote> = [
+        TaskNote { status: .Finished, id: "a", time: 9.0, mode: "pve" }
+        TaskNote { status: .Started, id: "a", time: 2.0, mode: "pve" }
+        TaskNote { status: .Started, id: "a", time: 3.0, mode: "regular" }
+        TaskNote { status: .Started, id: "b", time: 4.0, mode: "pve" }
+    ]
+    let p = net_changes(notes)
+    assert p.messages == 4 && p.last == 9.0
+    assert p.nets == [Net { mode: "regular", started: ["a"], ended: [] }, Net { mode: "pve", started: ["b"], ended: ["a"] }]
+}
+
+test "changes are written on top of what another program wrote" {
+    provide { std.sys.MemFs } {
+        let _ = save_edits("state.json", [Edit.Tasks { mode: "pve", add: ["a"], remove: [] }])?
+        std.sys.Fs.write("state.json", b"{\"modes\":{\"pve\":{\"selected\":[\"a\",\"b\"],\"custom\":[]}},\"logTime\":50.0,\"story\":{\"pve\":[\"s\"]}}")?
+        let s = save_edits("state.json", [
+            Edit.Custom { mode: "pve", add: ["Text"], remove: [] }
+            // older than the last message that is in the list
+            Edit.Note { note: TaskNote { status: .Finished, id: "a", time: 0.0, mode: "" }, utc: 49.0, mode: "pve", tick: true }
+            Edit.Note { note: TaskNote { status: .Finished, id: "b", time: 0.0, mode: "" }, utc: 60.0, mode: "pve", tick: true }
+            Edit.Note { note: TaskNote { status: .Started, id: "c", time: 0.0, mode: "" }, utc: 61.0, mode: "pve", tick: false }
+        ])?
+        assert s.list("pve") == TaskList { selected: ["a"], custom: ["Text"] }
+        let back = read_state("state.json")?
+        assert back.log_time == 61.0
+        assert back.story.lookup("pve") == .Some(["s"])
+    }
+}
+
+test "a broken state file stays as it is" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("state.json", b"{\"modes\":")?
+        let failed = false
+        let _ = save_edits("state.json", [Edit.Heard { utc: 1.0 }]) catch { _ => {
+            failed = true
+            State.new()
+        } }
+        assert failed
+        assert std.sys.Fs.read("state.json")?.len() == 9
+    }
+}
+
+test "only web pages open" {
+    assert is_web_page("https://escapefromtarkov.fandom.com/wiki/Debut")
+    assert !is_web_page("C:\\Windows\\notepad.exe")
+    assert !is_web_page("http://a.b")
+    assert !is_web_page("https://a.b/\" x")
+}
+
+// ---------------------------------------------------------------- window
+
+priv fn on_tasks() -> App fails { std.json.Bad } {
+    let app = at_start()?
+    app.tab = .Tasks
+    app.desk.mode = "pve"
+    app.desk.modes = ["pve", "regular"]
+    app.desk.filter.who = "P"
+    app.take(.Tasks { book: book()? })
+    app
+}
+
+/// Clicks the middle of the node at `path`.
+priv fn click(mut w: ui.Scene<Msg>, mut app: App, path: [str]) -> bool {
+    let id = ui.key(path[0])
+    for i in 1..path.len() {
+        // the items of a menu have numbers
+        id = if path[i] == "2" { id.index(2) } else { id.child(path[i]) }
+    }
+    let .Some(r) = w.rect_of(id) else { return false }
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    w.input_with(mut app, .Down { x, y }, draw, on)
+    w.input_with(mut app, .Up { x, y }, draw, on)
+    true
+}
+
+test "a click ticks a task, and a second click takes it out" {
+    let app = on_tasks()?
+    let w = frame(app)
+    let tick: [str; 8] = ["root", "tasks", "rows0", "tdebut", "plate", "head", "tick", "action"]
+    assert click(mut w, mut app, tick)
+    assert app.desk.mine.list.selected == ["debut"]
+    assert app.desk.edits.len() == 1
+    assert app.desk.is_open(0)
+    let _ = w.step_with(app, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    assert click(mut w, mut app, tick)
+    assert app.desk.mine.list.selected.len() == 0
+}
+
+test "the map menu filters the list" {
+    let app = on_tasks()?
+    let w = frame(app)
+    assert click(mut w, mut app, ["root", "tasks", "filters", "m", "map", "trigger", "action"])
+    assert app.desk.menu is .Map
+    let rows = ui.key("root").child("tasks").child("rows0")
+    let top = (w.rect_of(rows) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).y
+    let _ = w.step_with(app, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    // the menu lies over the list
+    assert (w.rect_of(rows) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).y == top
+    // all maps, no map, Customs, Woods
+    assert click(mut w, mut app, ["root", "tasks", "filters", "m", "map", "menu", "2", "item"])
+    assert app.desk.filter.map == .One(0)
+    assert app.desk.menu is .Closed
+    assert names(app.desk.book, app.desk.rows) == "Debut,Checking"
+}
+
+test "typed text goes into the search and the list" {
+    let app = on_tasks()?
+    let w = frame(app)
+    assert click(mut w, mut app, ["root", "tasks", "filters", "f", "find"])
+    w.input_with(mut app, .Commit { text: "JOB" }, draw, on)
+    assert app.desk.find.value == "JOB"
+    assert names(app.desk.book, app.desk.rows) == "Jaeger Job"
+    assert click(mut w, mut app, ["root", "tasks", "adding", "t", "add"])
+    w.input_with(mut app, .Commit { text: "endgame" }, draw, on)
+    w.input_with(mut app, .Key { key: .Enter }, draw, on)
+    assert app.desk.mine.list.selected == ["high"]
+    app.desk.add.set("Brand new task")
+    app.desk.add_typed()
+    assert app.desk.mine.list.custom == ["Brand new task"]
+    assert app.desk.add.value.is_empty()
+}
+
+test "task messages of the game change the list once" {
+    let app = on_tasks()?
+    let note = TaskNote { status: .Started, id: "check", time: 0.0, mode: "pve" }
+    app.take(.Note { note: note.clone(), utc: 10.0 })
+    assert app.desk.mine.list.selected == ["check"]
+    assert app.desk.notice == "Task started in the game: Checking"
+    app.desk.set_task("check", false)
+    app.take(.Note { note: move note, utc: 10.0 })
+    assert app.desk.mine.list.selected.len() == 0
+}
+
+test "the list follows the mode of the game when there is a token for it" {
+    let app = on_tasks()?
+    app.outbox = []
+    app.take(.Game { mode: "pvp-season", raid: Raid {} })
+    assert app.desk.mode == "pve"
+    app.take(.Game { mode: "regular", raid: Raid {} })
+    assert app.desk.mode == "regular"
+    assert app.desk.book.tasks.len() == 0
+    assert app.outbox.len() == 1
+    // the tasks of the other mode arrive late
+    app.take(.Tasks { book: book()? })
+    assert app.desk.book.tasks.len() == 0
+}
+
+test "the old logs: first the changes, then your yes" {
+    let app = on_tasks()?
+    app.desk.set_task("debut", true)
+    app.desk.edits = []
+    let past = Past { messages: 3, last: 70.0, nets: [Net { mode: "pve", started: ["check", "ffffffffaaaaaa"], ended: ["debut", "meet"] }] }
+    app.take(.Past { past: past.clone(), quiet: false })
+    assert app.desk.edits.len() == 0
+    let .Some(o) = app.desk.offer else { fail NoFile { why: "no offer" } }
+    assert o.text[0] == "PvE: tick 2, untick 1"
+    app.desk.accept()
+    assert app.desk.mine.list.selected == ["check", "ffffffffaaaaaa"]
+    assert app.desk.state.log_time == 70.0
+    // a removed unknown task does not come back
+    app.desk.drop_unknown("ffffffffaaaaaa")
+    app.take(.Past { past: move past, quiet: true })
+    assert app.desk.mine.list.selected == ["check"]
+}
+
+test "the window settings of an older version still load" {
+    let p = std.json.decode<Prefs>("{\"map\":\"woods\",\"photo\":false,\"extracts\":true,\"show_trail\":true,\"trail\":{\"trip\":0.0,\"steps\":[]}}")?
+    assert p.tab == "tasks" && p.hide_done
+    let app = on_tasks()?
+    app.desk.filter.order = .Map
+    let kept = std.json.decode<Prefs>(std.json.encode(app.prefs()))?
+    let other = at_start()?
+    other.restore(move kept)
+    assert other.desk.filter.order is .Map
+    assert other.desk.filter.who == "P"
+}

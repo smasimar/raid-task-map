@@ -1,0 +1,266 @@
+/// The Tasks tab: the traders on the left, the tasks on the right.
+namespace raidmap
+
+priv const ACTIVE: u32 = 0xe8c36a
+priv const OPEN: u32 = 0x50c878
+
+fn paint_of(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// The left list, below the tabs.
+pub fn trader_list(a: App, mut v: ui.View<Msg>) {
+    let d = a.desk
+    let m = d.mine
+    let texts = unknown_tasks(d.book, m).len() + m.list.custom.len()
+    trader_entry(mut v, "mine", "My tasks", "${my_tasks(d.book, m).len() + texts}", d.filter.who == "mine", .Who("mine"))
+    trader_entry(mut v, "all", "All traders", "${d.book.tasks.len()}", d.filter.who == "all", .Who("all"))
+    v.spacer("gap", .Fill, .Fixed { pt: 8.0 })
+    let apart = false
+    for i in traders_in_order(d.book) {
+        let t = d.book.traders[i]
+        if is_raid_trader(t.short) && !apart {
+            apart = true
+            v.spacer("gap2", .Fill, .Fixed { pt: 10.0 })
+        }
+        let active: u64 = 0
+        let open: u64 = 0
+        for n in 0..d.book.tasks.len() {
+            if d.book.tasks[n].trader != t.id { continue }
+            match m.stand(d.book, n) {
+                .Active => active += 1
+                .Available => open += 1
+                _ => ()
+            }
+        }
+        trader_entry(mut v, t.id, t.name, "$active · $open", d.filter.who == t.id, .Who(t.id.clone()))
+    }
+}
+
+priv fn trader_entry(mut v: ui.View<Msg>, key: str, name: str, count: str, on: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    v.stack(key, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+        let ink = if on { paint_of(ACTIVE) } else { t.text }
+        let st = v.style(ui.Style {
+            pad: ui.Insets.xy(8.0, 2.0), radius: 6.0, color: .Some(ink), text_align: .Some(.Left)
+            bg: .Some(if on { ui.Color.from_rgb(0x2c333b, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.from_rgb(0x262c33, 1.0))
+        })
+        v.button_box("action", name, .Fill, .Fill, st, move msg)
+        v.describe(if on { ui.SELECTED } else { 0u8 }, count)
+        let right = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+        v.row("count", ui.Box { h: .Fill, align: .Center, style: right }) { mut v =>
+            v.decorative()
+            let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            v.spacer("s", .Fill, .Fill)
+            v.text("n", count, small)
+        }
+    }
+}
+
+/// The right side.
+pub fn tasks_page(a: App, mut v: ui.View<Msg>) {
+    let d = a.desk
+    let t = ui.Theme.dark()
+    v.col("tasks", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        filters(d, mut v)
+        adding(d, mut v)
+        let muted = v.style(ui.Style { color: .Some(t.muted) })
+        if !d.notice.is_empty() { v.text("notice", d.notice, muted) }
+        if d.offer is .Some(o) { offer(o, mut v) }
+        v.scroll("rows${d.list_no}", ui.Box { h: .Fill, gap: 2.0 }) { mut v => task_rows(a, mut v) }
+    }
+}
+
+priv fn filters(d: Desk, mut v: ui.View<Msg>) {
+    let maps: Vec<str> = ["All maps", "No map"]
+    for i in d.book.order { maps.push(d.book.grounds[i].title.clone()) }
+    let map: u64 = 0
+    if d.filter.map is .None { map = 1 }
+    if d.filter.map is .One(at) { for i in 0..d.book.order.len() { if d.book.order[i] == at { map = i + 2 } } }
+    let order: u64 = 0
+    for i in 0..ORDERS.len() { if ORDERS[i] == d.filter.order { order = i } }
+    v.row("filters", ui.Box { gap: 10.0, align: .Start }) { mut v =>
+        v.col("f", ui.Box { w: .Fixed { pt: 220.0 } }) { mut v =>
+            ui.kit.field(mut v, "find", "Search all tasks…", d.find, .Dark, { move c => Msg.Find(c) })
+        }
+        v.col("m", ui.Box { w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+            ui.kit.select(mut v, "map", "Map", maps, .Some(map), d.menu is .Map, .Dark, .Open(.Map), { i => Msg.PickMap(i) })
+        }
+        v.col("o", ui.Box { w: .Fixed { pt: 130.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+            ui.kit.select(mut v, "order", "Sort", ORDER_NAMES, .Some(order), d.menu is .Order, .Dark, .Open(.Order), { i => Msg.PickOrder(i) })
+        }
+        v.col("h", ui.Box { w: .Fixed { pt: 140.0 } }) { mut v =>
+            ui.kit.checkbox(mut v, "hide", "Hide completed", if d.filter.hide_done { .Checked } else { .Unchecked }, .HideDone, .Dark)
+        }
+        v.col("a", ui.Box { w: .Fixed { pt: 130.0 } }) { mut v =>
+            ui.kit.checkbox(mut v, "only", "Only accepted", if d.filter.only_active { .Checked } else { .Unchecked }, .OnlyActive, .Dark)
+        }
+    }
+}
+
+priv fn small_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
+}
+
+priv fn adding(d: Desk, mut v: ui.View<Msg>) {
+    v.row("adding", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.col("t", ui.Box { w: .Fixed { pt: 400.0 } }) { mut v =>
+            v.key(.Enter, ui.Mods {}, .Add)
+            ui.kit.field(mut v, "add", "Add a task by name…", d.add, .Dark, { move c => Msg.AddText(c) })
+        }
+        small_button(mut v, "go", "Add", .Secondary, .Add)
+        small_button(mut v, "past", "Read past logs", .Ghost, .ReadPast)
+    }
+}
+
+priv fn offer(o: Offer, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let plate = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1d2227, 1.0)), radius: 6.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(10.0) })
+    v.col("offer", ui.Box { gap: 3.0, style: plate }) { mut v =>
+        let ink = v.style(ui.Style { color: .Some(t.text) })
+        let muted = v.style(ui.Style { color: .Some(t.muted) })
+        v.text("q", "Change your task list to agree with the old game logs?", ink)
+        for i in 0..o.text.len() { v.text("line$i", o.text[i], muted) }
+        v.row("b", ui.Box { gap: 8.0 }) { mut v =>
+            small_button(mut v, "yes", "Change the list", .Primary, .ApplyPast)
+            small_button(mut v, "no", "Cancel", .Ghost, .DropPast)
+        }
+    }
+}
+
+priv fn heading_of(d: Desk) -> str {
+    if !d.filter.find.trim().is_empty() { "Search" }
+    else if d.filter.who == "mine" { "My tasks" }
+    else if d.filter.who == "all" { "All traders" }
+    else { d.book.trader_name(d.filter.who) }
+}
+
+priv fn task_rows(a: App, mut v: ui.View<Msg>) {
+    let d = a.desk
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let head = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 6.0 } })
+    if d.book.tasks.len() == 0 {
+        v.text("none", if a.problem.is_empty() { "Loading the tasks…" } else { "The tasks are not loaded: ${a.problem}" }, muted)
+        return
+    }
+    let mine = d.filter.who == "mine" && d.filter.find.trim().is_empty()
+    let unknown: Vec<str> = if mine { unknown_tasks(d.book, d.mine) } else { [] }
+    let texts = if mine { d.mine.list.custom.len() } else { 0 }
+    let n = d.rows.len() + unknown.len() + texts
+    v.text("head", "${heading_of(d)} · $n ${if n == 1 { "task" } else { "tasks" }} · ${mode_name(d.mode)}", head)
+    if d.mine.progress is .None { v.text("np", "Your TarkovTracker progress is not loaded, so completed and available tasks are not marked.", muted) }
+    if n == 0 {
+        let filtered = d.filter.only_active || !(d.filter.map is .Any)
+        v.text("empty", if mine && !filtered { "No tasks yet. Select a trader on the left and tick the tasks you have in the game. A task that you accept while this program runs is ticked automatically." } else { "No tasks match these filters." }, muted)
+    }
+    let with_trader = mine || d.filter.who == "all" || !d.filter.find.trim().is_empty()
+    let last = ""
+    for r in d.rows {
+        if !r.group.is_empty() && r.group != last {
+            last = r.group.clone()
+            let group = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 3.0 } })
+            v.text("g${r.task}", r.group, group)
+        }
+        task_row(d, r, with_trader, mut v)
+    }
+    for id in unknown { unknown_row(d, id, mut v) }
+    for i in 0..texts { text_row(d.mine.list.custom[i], mut v) }
+}
+
+/// A row with a bar of `color` at its left side.
+priv fn row_box(mut v: ui.View<Msg>, bar: ui.Color, lit: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        radius: 4.0, border_w: 1.0, border: .Some(bar.with_alpha(if lit { 0.5 } else { 0.08 }))
+        bg: .Some(if lit { ui.Color.from_rgb(0x1d2227, 1.0) } else { ui.Color.clear() }), pad: ui.Insets.xy(8.0, 4.0)
+    })
+}
+
+priv fn task_row(d: Desk, r: Row, with_trader: bool, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let task = d.book.tasks[r.task]
+    let stand = d.mine.stand(d.book, r.task)
+    let bar = match stand {
+        .Active => paint_of(ACTIVE)
+        .Available => paint_of(OPEN)
+        _ => t.muted
+    }
+    let ink = if stand is .Locked || stand is .Done { t.muted } else { t.text }
+    let put = v.style(ui.Style { pad: ui.Insets { left: r.depth.to_f32() * 22.0, top: if r.root { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } })
+    v.col("t${task.id}", ui.Box { style: put }) { mut v =>
+        let plate = row_box(mut v, bar, stand is .Active)
+        v.col("plate", ui.Box { style: plate, gap: 2.0 }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if !(stand is .Done) { tick(mut v, "Have ${task.name}", stand is .Active, .Tick(r.task)) }
+                let name = v.style(ui.Style {
+                    color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), bg: .Some(ui.Color.clear())
+                    hover_color: .Some(paint_of(ACTIVE)), pad: ui.Insets.xy(0.0, 2.0), text_align: .Some(.Left)
+                })
+                v.button_box("name", task.name, .Hug, .Hug, name, .Unfold(r.task))
+                let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                v.text_box("meta", details(d.book, d.mine, r.task, with_trader), .Fill, .Hug, small)
+                if !task.wiki.is_empty() { small_button(mut v, "wiki", "Wiki", .Ghost, .Wiki(r.task)) }
+            }
+            if d.is_open(r.task) {
+                for i in 0..task.steps.len() {
+                    let s = task.steps[i]
+                    let keys = d.book.key_text(s.keys, d.book.grounds_of(s.maps))
+                    let line = "• ${s.line()}${if s.optional { " (optional)" } else { "" }}${if keys.is_empty() { "" } else { " · key: $keys" }}"
+                    let st = v.style(ui.Style { color: .Some(if stand is .Active { t.text } else { t.muted }), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets { left: 26.0, top: 1.0, right: 0.0, bottom: 1.0 } })
+                    v.text("s$i", line, st)
+                }
+            }
+        }
+    }
+}
+
+/// A checkbox whose text is only for screen readers.
+priv fn tick(mut v: ui.View<Msg>, label: str, on: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    v.stack("tick", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0u8), radius: 4.0, border_w: if on { 0.0 } else { 1.5 }, border: .Some(t.muted), pad: ui.Insets.zero()
+            bg: .Some(if on { paint_of(ACTIVE) } else { ui.Color.clear() })
+        })
+        v.button_box("action", label, .Fill, .Fill, st, move msg)
+        v.describe_switch(on)
+        if on {
+            let mid = v.style(ui.Style { pad: ui.Insets.all(1.0) })
+            v.col("mark", ui.Box { h: .Fill, style: mid }) { mut v =>
+                v.decorative()
+                v.system_symbol("icon", "checkmark", 16.0, 11.0, 2, .Color { color: ui.Color.from_rgb(0x14181c, 1.0) })
+            }
+        }
+    }
+}
+
+priv fn unknown_row(d: Desk, id: str, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let plate = row_box(mut v, paint_of(ACTIVE), true)
+    v.row("u$id", ui.Box { style: plate, gap: 8.0, align: .Center }) { mut v =>
+        let ink = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+        let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        small_button(mut v, "drop", "Remove", .Ghost, .DropUnknown(id.clone()))
+        if d.naming == id {
+            v.col("n", ui.Box { w: .Fixed { pt: 260.0 } }) { mut v =>
+                v.key(.Enter, ui.Mods {}, .SaveName)
+                ui.kit.field(mut v, "name", "The name in the game", d.name, .Dark, { move c => Msg.NameText(c) })
+            }
+            small_button(mut v, "save", "Save", .Secondary, .SaveName)
+        } else {
+            v.text_box("name", d.unknown_name(id), .Hug, .Hug, ink)
+            v.text_box("meta", "tarkov.dev does not have this task yet", .Fill, .Hug, small)
+            small_button(mut v, "edit", "Name it", .Ghost, .StartName(id.clone()))
+        }
+    }
+}
+
+priv fn text_row(name: str, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let plate = row_box(mut v, paint_of(ACTIVE), true)
+    v.row("c$name", ui.Box { style: plate, gap: 8.0, align: .Center }) { mut v =>
+        let ink = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+        let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        small_button(mut v, "drop", "Remove", .Ghost, .DropText(name.clone()))
+        v.text_box("name", name, .Hug, .Hug, ink)
+        v.text_box("meta", "not in the tarkov.dev data: text only", .Fill, .Hug, small)
+    }
+}

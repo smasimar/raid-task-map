@@ -8,6 +8,28 @@ pub enum Msg {
     Picture(bool)
     Extracts
     Trail
+    Tab(Tab)
+    /// The Tasks tab. Numbers are places in the list of tasks.
+    Who(str)
+    Find(ui.FieldChange)
+    HideDone
+    OnlyActive
+    Open(Menu)
+    PickMap(u64)
+    PickOrder(u64)
+    Tick(u64)
+    Unfold(u64)
+    Wiki(u64)
+    AddText(ui.FieldChange)
+    Add
+    ReadPast
+    ApplyPast
+    DropPast
+    DropUnknown(str)
+    StartName(str)
+    NameText(ui.FieldChange)
+    SaveName
+    DropText(str)
 }
 
 pub const SIDE: f32 = 220.0
@@ -48,19 +70,28 @@ pub struct App {
     now: f64 = 0.0
     /// `view.json` is older than the state.
     unsaved: bool = false
+    tab: Tab = .Tasks
+    desk: Desk
+    /// For `--shot`: the trader to show when the tasks are there.
+    shot_who: str = ""
 }
 
 pub fn App.new(move atlas: Vec<MapInfo>, w: f64, h: f64) -> App {
     let cam = mapview.Camera.fit(atlas[0].area, w, h, atlas[0].max_zoom.to_f64() + 1.0)
     App {
-        atlas: move atlas, cam
+        atlas: move atlas, cam, desk: Desk.new()
         base_tiles: mapview.TileCache.new(400), floor_tiles: mapview.TileCache.new(400)
     }
 }
 
 /// The state for `view.json`.
 pub fn App.prefs(a: App) -> Prefs {
-    Prefs { map: a.atlas[a.at].key.clone(), photo: a.photo, extracts: a.show_extracts, show_trail: a.show_trail, trail: a.trail.clone() }
+    Prefs { map: a.atlas[a.at].key.clone(), photo: a.photo, extracts: a.show_extracts, show_trail: a.show_trail, trail: a.trail.clone()
+        tab: if a.tab is .Map { "map" } else { "tasks" }
+        who: a.desk.filter.who.clone(), order: order_name(a.desk.filter.order)
+        hide_done: a.desk.filter.hide_done, only_active: a.desk.filter.only_active
+        names: a.desk.names.clone(), hidden: a.desk.hidden.clone()
+    }
 }
 
 pub fn App.restore(mut a: App, move p: Prefs) {
@@ -68,6 +99,11 @@ pub fn App.restore(mut a: App, move p: Prefs) {
     a.show_extracts = p.extracts
     a.show_trail = p.show_trail
     a.trail = p.trail.clone()
+    a.tab = if p.tab == "map" { .Map } else { .Tasks }
+    a.desk.filter = Filter { who: p.who.clone(), hide_done: p.hide_done, only_active: p.only_active }
+    for o in ORDERS { if order_name(o) == p.order { a.desk.filter.order = o } }
+    a.desk.names = p.names.clone()
+    a.desk.hidden = p.hidden.clone()
 }
 
 /// A new screenshot. Its name has no map, so it is placed on the map that is open.
@@ -166,7 +202,13 @@ pub fn App.open_floor(mut a: App, floor: Option<u64>) {
 
 /// Takes one result of the loader. Results for a map or floor that is not open are dropped.
 pub fn App.take(mut a: App, move got: Loaded) {
-    let asked = !(got is .Shot { at: _ }) && !(got is .Game { mode: _, raid: _ })
+    let asked = match got {
+        .Shot { at: _ } => false
+        .Game { mode: _, raid: _ } => false
+        .Note { note: _, utc: _ } => false
+        .Lists { state: _ } => false
+        _ => true
+    }
     if asked && a.waiting > 0 { a.waiting -= 1 }
     let base = a.base_key()
     let floor = a.floor_key()
@@ -191,6 +233,32 @@ pub fn App.take(mut a: App, move got: Loaded) {
             a.mode = move mode
             a.raid = move raid
             a.follow_raid()
+            // the list follows the mode of the game
+            if a.mode != a.desk.mode && has(a.desk.modes, a.mode) {
+                let to = a.mode.clone()
+                a.use_mode(to)
+            }
+        }
+        .Tasks { book } => {
+            if book.mode != a.desk.mode { return }
+            let first = a.desk.book.tasks.len() == 0
+            a.desk.book = move book
+            a.desk.refresh()
+            if first { a.ask_past(true) }
+            return
+        }
+        .Past { past, quiet } => {
+            if quiet { a.desk.find_unknown(past) } else { a.desk.compare(past) }
+            return
+        }
+        .Note { note, utc } => {
+            a.desk.hear(note, utc)
+            return
+        }
+        .Lists { state } => {
+            a.desk.state = move state
+            a.desk.refresh()
+            return
         }
         .Failed { url, why } => { a.problem = "$why: $url" }
     }
@@ -247,6 +315,8 @@ pub fn App.paint(mut a: App, mut p: mapview.Picture, density: f64) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // a click on something else closes an open menu
+    if !(msg is .Open(_)) { a.desk.menu = .Closed }
     match msg {
         .Touch(t) => {
             let before = a.cam
@@ -273,6 +343,76 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.show_trail = !a.show_trail
             a.unsaved = true
         }
+        .Tab(t) => {
+            a.tab = t
+            a.unsaved = true
+        }
+        .Who(who) => {
+            a.desk.filter.who = who.clone()
+            a.desk.find.set("")
+            a.desk.list_no += 1
+            a.desk.sift()
+            a.unsaved = true
+        }
+        .Find(c) => {
+            let _ = a.desk.find.apply_change(c)
+            a.desk.list_no += 1
+            a.desk.sift()
+        }
+        .HideDone => {
+            a.desk.filter.hide_done = !a.desk.filter.hide_done
+            a.desk.sift()
+            a.unsaved = true
+        }
+        .OnlyActive => {
+            a.desk.filter.only_active = !a.desk.filter.only_active
+            a.desk.sift()
+            a.unsaved = true
+        }
+        .Open(m) => a.desk.menu = if a.desk.menu == m { .Closed } else { m }
+        .PickMap(i) => {
+            // 0: all maps, 1: tasks with no map, then the maps by name
+            a.desk.filter.map = if i == 0 { .Any } else if i == 1 { .None } else if i - 2 < a.desk.book.order.len() { .One(a.desk.book.order[i - 2]) } else { .Any }
+            a.desk.list_no += 1
+            a.desk.sift()
+        }
+        .PickOrder(i) => {
+            a.desk.filter.order = ORDERS[i]
+            a.desk.list_no += 1
+            a.desk.sift()
+            a.unsaved = true
+        }
+        .Tick(i) => {
+            if i >= a.desk.book.tasks.len() { return move cmds }
+            let id = a.desk.book.tasks[i].id.clone()
+            let on = !has(a.desk.mine.list.selected, id)
+            a.desk.set_task(id, on)
+        }
+        .Unfold(i) => {
+            if i >= a.desk.book.tasks.len() { return move cmds }
+            let id = a.desk.book.tasks[i].id.clone()
+            if a.desk.flipped.contains(id) { let _ = a.desk.flipped.remove(id) } else { a.desk.flipped.insert(move id) }
+        }
+        .Wiki(i) => if i < a.desk.book.tasks.len() { a.desk.page = a.desk.book.tasks[i].wiki.clone() }
+        .AddText(c) => { let _ = a.desk.add.apply_change(c) }
+        .Add => a.desk.add_typed()
+        .ReadPast => a.ask_past(false)
+        .ApplyPast => a.desk.accept()
+        .DropPast => a.desk.offer = .None
+        .DropUnknown(id) => {
+            a.desk.drop_unknown(id)
+            a.unsaved = true
+        }
+        .StartName(id) => {
+            a.desk.naming = id.clone()
+            a.desk.name.set(a.desk.names.lookup(id) ?? "")
+        }
+        .NameText(c) => { let _ = a.desk.name.apply_change(c) }
+        .SaveName => {
+            a.desk.save_name()
+            a.unsaved = true
+        }
+        .DropText(name) => a.desk.set_text(name, false)
     }
     move cmds
 }

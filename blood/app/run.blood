@@ -1,6 +1,9 @@
 /// The window loop.
 namespace raidmap
 
+/// The task list, in the current folder and with the format of the Python app.
+priv const STATE_PATH: str = "state.json"
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), ui.WindowHost, Win } {
         start() catch { e => {
@@ -33,13 +36,21 @@ priv fn start() -> u8
         }
         return 0
     }
+    if std.sys.Env.arg(0) == .Some("--past") {
+        print_past(std.sys.Env.arg(1) ?? find_logs())
+        return 0
+    }
+    if std.sys.Env.arg(0) == .Some("--tasks") {
+        print_tasks(atlas, std.sys.Env.arg(1) ?? ".") catch { _ => fail NoFile { why: "the task files are not complete" } }
+        return 0
+    }
     // The settings are those of the Python app: this program only reads them for now.
     let config = Config.new()
     let settings: Option<Vec<u8>> = try { std.sys.Fs.read("config.json")? }
     if settings is .Some(text) { config = read_config(text) catch { _ => fail NoFile { why: "config.json is not valid" } } }
     let shots_dir = if config.shots_dir.is_empty() { "${documents_dir()}\\Escape From Tarkov\\Screenshots" } else { config.shots_dir.clone() }
     let logs_dir = if config.logs_dir.trim().is_empty() { find_logs() } else { config.logs_dir.trim().clone() }
-    let plan = WatchPlan { shots_dir, delete_shots: config.delete_shots, logs_dir }
+    let plan = WatchPlan { shots_dir, delete_shots: config.delete_shots, logs_dir: logs_dir.clone(), state_path: STATE_PATH }
     let prefs_path = "$home/raid-task-map/view.json"
 
     let shot = std.sys.Env.arg(0) == .Some("--shot")
@@ -52,11 +63,27 @@ priv fn start() -> u8
     if !shot && read_json<Prefs>(prefs_path) is .Some(kept) { prefs = kept.clone() }
     let want = if shot { std.sys.Env.arg(2) ?? "customs" } else { prefs.map.clone() }
     app.restore(move prefs)
+    for m in MODES { if (config.tokens.lookup(m) ?? "") != "" { app.desk.modes.push(m.clone()) } }
+    app.desk.logs_dir = move logs_dir
+    app.desk.auto_tick = config.auto_tick
+    app.desk.state = read_state(STATE_PATH) catch { e => {
+        app.desk.notice = e.why.clone()
+        State.new()
+    } }
+    app.use_mode(config.active_mode())
     app.outbox.push(Job { url: MAPS_URL, want: .Places })
     app.waiting += 1
     for i in 0..app.atlas.len() { if app.atlas[i].key == want { first = i } }
     app.open_map(first)
-    if shot {
+    if shot && want == "tasks" {
+        // the Tasks tab: a trader ("mine", "all" or a name), an order, and a text to search
+        let who = std.sys.Env.arg(3) ?? "mine"
+        app.shot_who = move who
+        for o in ORDERS { if order_name(o) == (std.sys.Env.arg(4) ?? "") { app.desk.filter.order = o } }
+        app.desk.find.set(std.sys.Env.arg(5) ?? "")
+        if std.sys.Env.arg(6) == .Some("menu") { app.desk.menu = .Map }
+    } else if shot {
+        app.tab = .Map
         if std.sys.Env.arg(3) is .Some(name) {
             for i in 0..app.atlas[first].floors.len() {
                 if app.atlas[first].floors[i].name == name { app.open_floor(.Some(i)) }
@@ -98,22 +125,6 @@ priv fn start() -> u8
     0
 }
 
-/// Prints what the logs of one game session tell: raid states and task messages.
-priv fn print_raids(folder: str) needs { std.sys.Fs, std.sys.Stdio } {
-    let logs = LogFollower.new(folder)
-    let state = GameState.new()
-    for e in logs.read() {
-        let c = state.handle(e)
-        let at = std.f64.round(e.time * 1000.0).to_i64()
-        if c.game {
-            let r = state.raid.clone()
-            let side = if r.side is .Some(s) { std.text.show(s) } else { "-" }
-            std.sys.Stdio.eprintln("$at ${state.mode} ${std.text.show(r.phase)} $side ${r.scene} ${r.location} ${r.id} ${r.transits} ${std.f64.round(r.started * 1000.0).to_i64()}")
-        }
-        if c.task is .Some(t) { std.sys.Stdio.eprintln("$at task ${std.text.show(t.status)} ${t.id} ${t.mode}") }
-    }
-}
-
 /// Moves results in and downloads out, and redraws the picture when it is old.
 priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density: f64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>) -> bool
     needs { ui.WindowHost }
@@ -133,7 +144,7 @@ priv fn turn(mut sh: ui.Window, mut app: App, mut pic: mapview.Picture, density:
     changed
 }
 
-priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, prefs_path: str) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs } {
+priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, prefs_path: str) needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs } {
     let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
@@ -167,6 +178,20 @@ priv fn live(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done:
             app.unsaved = false
             write_json(prefs_path, app.prefs()) catch { _ => app.problem = "cannot write $prefs_path" }
         }
+        if app.desk.edits.len() > 0 {
+            let edits: Vec<Edit> = []
+            std.mem.swap(mut edits, mut app.desk.edits)
+            app.desk.state = save_edits(STATE_PATH, edits) catch { e => {
+                app.desk.notice = e.why.clone()
+                app.desk.state.clone()
+            } }
+            app.desk.refresh()
+            w.invalidate()
+        }
+        if !app.desk.page.is_empty() {
+            if !open_page(app.desk.page) { app.desk.notice = "Cannot open the web page." }
+            app.desk.page = ""
+        }
         let kind = w.step_host_with(app, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
     }
@@ -183,6 +208,18 @@ priv fn still(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, done
         if app.waiting == 0 && !app.dirty || tries > 1200 { break }
         tries += 1
         std.tasks.sleep(std.time.millis(50)) catch { _ => return }
+    }
+    if app.tab is .Tasks {
+        for t in app.desk.book.traders { if t.name == app.shot_who { app.shot_who = t.id.clone() } }
+        app.desk.filter.who = app.shot_who.clone()
+        app.desk.refresh()
+        w.input_with(mut app, .Tick { now_ns: 500000000u64 }, draw, on)
+        let t0 = std.sys.Clock.now()
+        for _ in 0..10u64 {
+            w.invalidate()
+            let _ = w.step_host_with(app, mut sh, draw)
+        }
+        std.sys.Stdio.eprintln("rows ${app.desk.rows.len()}, layout ${(std.sys.Clock.now() - t0) / 10_000} us ${app.problem} ${app.desk.notice}")
     }
     // The cost of one step of a drag: draw the map again and send it to the window.
     let t0 = std.sys.Clock.now()

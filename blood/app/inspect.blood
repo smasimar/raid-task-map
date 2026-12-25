@@ -1,0 +1,81 @@
+/// Text output of what the program reads, to compare it with the Python app and its page.
+namespace raidmap
+
+/// Prints what the logs of one game session tell: raid states and task messages.
+pub fn print_raids(folder: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let logs = LogFollower.new(folder)
+    let state = GameState.new()
+    for e in logs.read() {
+        let c = state.handle(e)
+        let at = std.f64.round(e.time * 1000.0).to_i64()
+        if c.game {
+            let r = state.raid.clone()
+            let side = if r.side is .Some(s) { std.text.show(s) } else { "-" }
+            std.sys.Stdio.eprintln("$at ${state.mode} ${std.text.show(r.phase)} $side ${r.scene} ${r.location} ${r.id} ${r.transits} ${std.f64.round(r.started * 1000.0).to_i64()}")
+        }
+        if c.task is .Some(t) { std.sys.Stdio.eprintln("$at task ${std.text.show(t.status)} ${t.id} ${t.mode}") }
+    }
+}
+
+/// Prints what all old logs say in the end about each task.
+pub fn print_past(logs: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let past = past_changes(logs, "regular")
+    std.sys.Stdio.eprintln("${past.messages} ${std.f64.round(past.last * 1000.0).to_i64()}")
+    for n in past.nets {
+        for id in n.started { std.sys.Stdio.eprintln("${n.mode} + $id") }
+        for id in n.ended { std.sys.Stdio.eprintln("${n.mode} - $id") }
+    }
+}
+
+pub fn atlas_names(atlas: [MapInfo]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for m in atlas {
+        let names: Vec<str> = [m.key.clone()]
+        for a in m.alt { names.push(a.clone()) }
+        out.push(move names)
+    }
+    move out
+}
+
+/// Prints the task list for the files in `dir`: `pve_*.json` from tarkov.dev, `progress.json` and
+/// `list.json` (the ids of your tasks).
+pub fn print_tasks(atlas: [MapInfo], dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let files = TaskFiles {
+        tasks: std.sys.Fs.read("$dir/pve_tasks.json")?, tasks_en: std.sys.Fs.read("$dir/pve_tasks_en.json")?
+        traders: std.sys.Fs.read("$dir/pve_traders.json")?, traders_en: std.sys.Fs.read("$dir/pve_traders_en.json")?
+        maps: std.sys.Fs.read("$dir/pve_maps.json")?, maps_en: std.sys.Fs.read("$dir/pve_maps_en.json")?
+        items_en: std.sys.Fs.read("$dir/pve_items_en.json")?
+    }
+    let b = read_book("pve", files, atlas_names(atlas))?
+    let p = read_progress(std.sys.Fs.read("$dir/progress.json")?)?
+    let can_take = available(b, p)
+    let selected = std.json.decode_bytes<Vec<str>>(std.sys.Fs.read("$dir/list.json")?)?
+    let m = Mine { list: TaskList { selected: move selected, custom: [] }, progress: .Some(move p), can_take: move can_take }
+    for i in 0..b.tasks.len() {
+        let t = b.tasks[i]
+        std.sys.Stdio.eprintln("${t.id}|${std.text.show(m.stand(b, i))}|${t.name}|${details(b, m, i, true)}")
+        for s in t.steps { std.sys.Stdio.eprintln("  ${s.id}|${s.line()}|${b.key_text(s.keys, b.grounds_of(s.maps))}|${b.map_text(b.step_places(s))}") }
+    }
+    let who: Vec<str> = ["mine", "all"]
+    for t in traders_in_order(b) { who.push(b.traders[t].id.clone()) }
+    for w in who {
+        for order in [Order.Lines, Order.Status, Order.Map, Order.Name] {
+            print_rows(b, m, Filter { who: w.clone(), order, hide_done: false })
+            print_rows(b, m, Filter { who: w.clone(), order })
+        }
+    }
+    print_rows(b, m, Filter { who: "all", only_active: true })
+    print_rows(b, m, Filter { find: "part 1" })
+    print_rows(b, m, Filter { who: "all", map: .None })
+    for i in 0..b.grounds.len() { print_rows(b, m, Filter { who: "all", map: .One(i), order: .Map }) }
+}
+
+priv fn print_rows(b: TaskBook, m: Mine, f: Filter) needs { std.sys.Stdio } {
+    let map = match f.map {
+        .Any => ""
+        .None => "none"
+        .One(i) => b.grounds[i].title.clone()
+    }
+    std.sys.Stdio.eprintln("== ${f.who} ${std.text.show(f.order)} $map ${f.hide_done} ${f.only_active} ${f.find}")
+    for r in rows_of(b, m, f) { std.sys.Stdio.eprintln("${r.depth} ${r.root} ${r.group}|${b.tasks[r.task].name}") }
+}

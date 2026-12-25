@@ -5,13 +5,13 @@ namespace raidmap
 priv const TRAIL_MAX: u64 = 200
 
 @derive(std.Json, Eq, Show)
-pub struct Step { x: f64, y: f64, z: f64, map: str }
+pub struct Footstep { x: f64, y: f64, z: f64, map: str }
 
 @derive(std.Json, Eq, Show, std.Default)
 pub struct Trail {
     /// `Raid.trip` of the raid.
     trip: f64 = 0.0
-    @std.Json(default: true) steps: Vec<Step>
+    @std.Json(default: true) steps: Vec<Footstep>
 }
 
 pub fn Trail.new() -> Trail { Trail { steps: [] } }
@@ -22,7 +22,7 @@ pub fn Trail.add(mut t: Trail, s: Spot, map: str) -> bool {
         let last = t.steps[t.steps.len() - 1]
         if last.map == map && std.f64.hypot(last.x - s.x, last.z - s.z) < 0.5 && std.f64.abs(last.y - s.y) < 0.5 { return false }
     }
-    t.steps.push(Step { x: s.x, y: s.y, z: s.z, map: map.clone() })
+    t.steps.push(Footstep { x: s.x, y: s.y, z: s.z, map: map.clone() })
     if t.steps.len() > TRAIL_MAX { let _ = t.steps.try_remove(0) }
     true
 }

@@ -1,7 +1,7 @@
 /// Looks for new screenshots twice a second and for new log lines once a second.
 namespace raidmap
 
-pub struct WatchPlan { shots_dir: str, delete_shots: bool, logs_dir: str }
+pub struct WatchPlan { shots_dir: str, delete_shots: bool, logs_dir: str, state_path: str }
 
 /// Another program (the Python app) can look at the same screenshot before it goes.
 priv const KEEP_TURNS: u64 = 4
@@ -12,6 +12,7 @@ pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs
     let logs = LogFollower.new("")
     let old: Vec<(str, u64)> = []
     let turn: u64 = 0
+    let seen = stamp(plan.state_path)
     loop {
         for name in shots.look() {
             if read_shot(name) is .Some(at) {
@@ -25,8 +26,24 @@ pub fn watch(plan: WatchPlan, done: std.sync.Channel<Loaded>) needs { std.sys.Fs
             let _ = old.try_remove(0)
         }
         if turn % 2 == 0 && !plan.logs_dir.is_empty() { follow(plan.logs_dir, mut logs, mut state, done) }
+        if turn % 2 == 1 {
+            let now = stamp(plan.state_path)
+            if now != seen {
+                seen = now
+                let read: Option<State> = try { read_state(plan.state_path)? }
+                if read is .Some(s) { let _ = done.send(.Lists { state: s.clone() }) }
+            }
+        }
         turn += 1
         std.tasks.sleep(std.time.millis(500)) catch { _ => return }
+    }
+}
+
+/// The time and size of a file.
+priv fn stamp(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
+    try {
+        let s = std.sys.Fs.stat(path)?
+        (s.modified.ns, s.len)
     }
 }
 
@@ -39,7 +56,11 @@ priv fn follow(dir: str, mut logs: LogFollower, mut state: GameState, done: std.
     }
     if session.is_empty() { return }
     let changed = first
-    for e in logs.read() { if state.handle(e).game { changed = true } }
+    for e in logs.read() {
+        let c = state.handle(e)
+        if c.game { changed = true }
+        if c.task is .Some(n) { let _ = done.send(.Note { note: n.clone(), utc: to_utc(n.time) }) }
+    }
     if state.expire(local_now()) { changed = true }
     if changed { let _ = done.send(.Game { mode: state.mode.clone(), raid: state.raid.clone() }) }
 }

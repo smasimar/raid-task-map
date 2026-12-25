@@ -76,7 +76,7 @@ pub fn State.list(s: State, mode: str) -> TaskList {
     s.modes.lookup(mode) ?? TaskList { selected: [], custom: [] }
 }
 
-priv fn has(list: [str], x: str) -> bool {
+pub fn has(list: [str], x: str) -> bool {
     for one in list { if one == x { return true } }
     false
 }
@@ -125,6 +125,48 @@ pub fn State.apply_note(mut s: State, n: TaskNote, time: f64, fallback: str) -> 
     if n.status is .Started { s.set_tasks(mode, one, []) } else { s.set_tasks(mode, [], one) }
 }
 
+/// One change of `state.json`.
+pub enum Edit {
+    Tasks { mode: str, add: Vec<str>, remove: Vec<str> }
+    Custom { mode: str, add: Vec<str>, remove: Vec<str> }
+    /// A task message of the game. `tick` is false when the list must stay as it is.
+    Note { note: TaskNote, utc: f64, mode: str, tick: bool }
+    /// All task messages up to this time are in the list.
+    Heard { utc: f64 }
+}
+
+pub fn State.apply(mut s: State, e: Edit) {
+    match e {
+        .Tasks { mode, add, remove } => { let _ = s.set_tasks(mode, add, remove) }
+        .Custom { mode, add, remove } => { let _ = s.set_custom(mode, add, remove) }
+        .Note { note, utc, mode, tick } => {
+            if utc <= s.log_time { return }
+            if tick { let _ = s.apply_note(note, utc, mode) } else { s.log_time = utc }
+        }
+        .Heard { utc } => s.log_time = std.f64.max(s.log_time, utc)
+    }
+}
+
+@derive(Eq, Show)
+pub struct BadState { why: str }
+
+/// `state.json`. No file is an empty state; a file that cannot be read is an error, so that it is
+/// never written over.
+pub fn read_state(path: str) -> State needs { std.sys.Fs } fails { BadState } {
+    let there: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
+    if there is .None { return State.new() }
+    let bytes = std.sys.Fs.read(path) catch { _ => fail BadState { why: "cannot read $path" } }
+    std.json.decode_bytes<State>(bytes) catch { _ => fail BadState { why: "$path is not valid, so changes are not saved" } }
+}
+
+/// Reads the file again before the change: the Python app can have changed it.
+pub fn save_edits(path: str, edits: [Edit]) -> State needs { std.sys.Fs } fails { BadState } {
+    let s = read_state(path)?
+    for e in edits { s.apply(e) }
+    write_json(path, s) catch { _ => fail BadState { why: "cannot write $path" } }
+    move s
+}
+
 /// Marks story steps done, failed or neither. A step is done or failed, not both.
 pub fn State.tick_story(mut s: State, mode: str, done: [str], undone: [str], failed: [str], unfailed: [str]) {
     let was: Vec<str> = s.story.lookup(mode) ?? []
@@ -147,9 +189,19 @@ pub struct Prefs {
     extracts: bool = true
     show_trail: bool = true
     @std.Json(default: true) trail: Trail
+    tab: str = "tasks"
+    /// The Tasks tab: "mine", "all" or a trader id, the order, and the two switches.
+    who: str = "mine"
+    order: str = "Task lines"
+    hide_done: bool = true
+    only_active: bool = false
+    /// Names that you gave to tasks that the data does not have, by task id.
+    @std.Json(default: true) names: Map<str, str>
+    /// Such tasks that you removed: the old logs must not put them back.
+    @std.Json(default: true) hidden: Vec<str>
 }
 
-pub fn Prefs.new() -> Prefs { Prefs { trail: Trail.new() } }
+pub fn Prefs.new() -> Prefs { Prefs { trail: Trail.new(), names: Map.new(), hidden: [] } }
 
 pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
     try { std.json.decode_bytes<T>(std.sys.Fs.read(path)?)? }

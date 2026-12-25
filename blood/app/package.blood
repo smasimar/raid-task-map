@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "raidmap.main"
     ffi: Ffi {
-        symbols: ["SHGetFolderPathW", "RegGetValueW"]
+        symbols: ["SHGetFolderPathW", "ShellExecuteW", "RegGetValueW"]
         windows: Link { libs: ["shell32", "advapi32"] }
     }
     deps: [

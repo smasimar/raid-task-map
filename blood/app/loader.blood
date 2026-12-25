@@ -8,6 +8,10 @@ pub enum Want {
     Svg { slot: str, show: Vec<str> }
     Extracts { map: str }
     Places
+    /// The tasks of one game mode. `atlas` as for `read_book`.
+    Tasks { mode: str, atlas: Vec<Vec<str>> }
+    /// The task messages of all old game logs. `quiet`: only to find tasks that the data does not have.
+    Past { logs: str, mode: str, quiet: bool }
 }
 
 pub struct Job { url: str, want: Want }
@@ -21,6 +25,12 @@ pub enum Loaded {
     Shot { at: Spot }
     /// The game state from the logs is different.
     Game { mode: str, raid: Raid }
+    Tasks { book: TaskBook }
+    Past { past: Past, quiet: bool }
+    /// A task message of the game, with its time in UTC.
+    Note { note: TaskNote, utc: f64 }
+    /// Another program changed `state.json`.
+    Lists { state: State }
     Failed { url: str, why: str }
 }
 
@@ -41,11 +51,30 @@ pub fn cache_name(url: str) -> str {
     out.to_str() catch { _ => "file" }
 }
 
-/// The bytes of `url`, from the folder `dir` when they are there.
-pub fn fetch(url: str, dir: str) -> Vec<u8> needs { http.Client, std.sys.Fs } fails { NoFile } {
+/// Map pictures stay as they are. The game data changes with each patch.
+priv const DATA_AGE_NS: i64 = 21_600_000_000_000
+
+priv fn is_data(url: str) -> bool { url.starts_with("https://json.tarkov.dev/") }
+
+/// The bytes of `url`, from the folder `dir` when they are there and new enough. An old file is
+/// used when the network has no answer.
+pub fn fetch(url: str, dir: str) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
     let path = "$dir/${cache_name(url)}"
-    let kept: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
-    if kept is .Some(bytes) { return move bytes }
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
+    let fresh = false
+    if stat is .Some(s) { fresh = !is_data(url) || std.sys.Clock.wall().ns - s.modified.ns < DATA_AGE_NS }
+    if fresh {
+        let kept: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
+        if kept is .Some(bytes) { return move bytes }
+    }
+    download(url, path) catch { e => {
+        let old: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
+        if old is .Some(bytes) { return move bytes }
+        fail e
+    } }
+}
+
+priv fn download(url: str, path: str) -> Vec<u8> needs { http.Client, std.sys.Fs } fails { NoFile } {
     let req = http.ClientRequest.get(url)
         .with_timeout(http.ClientTimeout { total_ms: 60_000 })
         .with_max_response_bytes(64 * 1024 * 1024)
@@ -55,7 +84,18 @@ pub fn fetch(url: str, dir: str) -> Vec<u8> needs { http.Client, std.sys.Fs } fa
     r.body.clone()
 }
 
-priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs } {
+priv fn load_book(mode: str, atlas: [Vec<str>], dir: str) -> TaskBook needs { http.Client, std.sys.Fs, std.sys.Clock } fails { NoFile } {
+    let from = "https://json.tarkov.dev/$mode"
+    let files = TaskFiles {
+        tasks: fetch("$from/tasks", dir)?, tasks_en: fetch("$from/tasks_en", dir)?
+        traders: fetch("$from/traders", dir)?, traders_en: fetch("$from/traders_en", dir)?
+        maps: fetch("$from/maps", dir)?, maps_en: fetch("$from/maps_en", dir)?
+        items_en: fetch("$from/items_en", dir)?
+    }
+    read_book(mode, files, atlas) catch { _ => fail NoFile { why: "unknown data" } }
+}
+
+priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs, std.sys.Clock } {
     match job.want {
         .Tile { layer, id } => {
             let bytes = fetch(job.url, dir) catch { _ => return .Tile { layer: layer.clone(), id, tile: .Missing } }
@@ -80,11 +120,16 @@ priv fn load(job: Job, dir: str) -> Loaded needs { http.Client, std.sys.Fs } {
             let list = read_places(maps, names) catch { _ => return .Failed { url: MAPS_URL, why: "unknown data" } }
             .Places { list: move list }
         }
+        .Tasks { mode, atlas } => {
+            let book = load_book(mode, atlas, dir) catch { e => return .Failed { url: "tasks of tarkov.dev", why: e.why.clone() } }
+            .Tasks { book: move book }
+        }
+        .Past { logs, mode, quiet } => .Past { past: past_changes(logs, mode), quiet }
     }
 }
 
 /// Takes jobs until `jobs` closes.
-pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, dir: str) needs { http.Client, std.sys.Fs, std.tasks.Tasks } {
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Loaded>, dir: str) needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { _ => return }
         let _ = done.send(load(job, dir))

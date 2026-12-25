@@ -8,6 +8,7 @@ priv const MAPS: str = r#"[
 
 priv fn at_start() -> App fails { std.json.Bad } {
     let app = App.new(read_atlas(std.bytes.of_str(MAPS))?, 780.0, 800.0)
+    app.tab = .Map
     app.open_map(0)
     let list: Vec<Extract> = [Extract { name: "Gate", faction: "pmc", at: mapview.Pt { x: 50.0, y: -50.0 }, height: 0.0 }]
     app.take(.Extracts { map: "streets-of-tarkov", list: move list })

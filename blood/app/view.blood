@@ -16,7 +16,19 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let ground = v.style(ui.Style { bg: .Some(t.bg) })
     v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
-        v.scroll("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v => side(a, mut v) }
+        v.scroll("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.row("tabs", ui.Box { gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                    choice(mut v, "tasks", "Tasks", a.tab is .Tasks, .Tab(.Tasks))
+                    choice(mut v, "map", "Map", a.tab is .Map, .Tab(.Map))
+                }
+                if a.tab is .Tasks { trader_list(a, mut v) } else { side(a, mut v) }
+            }
+        }
+        if a.tab is .Tasks {
+            tasks_page(a, mut v)
+            return
+        }
         mapview.ui.surface(mut v, "map", a.cam, a.screen, a.hand.held, { t => Msg.Touch(t) }) { mut v =>
             walked(a, mut v)
             marks(a, mut v)
@@ -30,25 +42,23 @@ priv fn side(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let m = a.atlas[a.at]
-    v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(10.0) }) { mut v =>
-        v.text("maps", "Maps", muted)
-        for i in 0..a.atlas.len() { choice(mut v, "map$i", title_of(a.atlas[i].key), i == a.at, .Map(i)) }
-        if m.floors.len() > 0 {
-            v.text("floors", "Floors", muted)
-            choice(mut v, "ground", "Ground", a.floor is .None, .Floor(.None))
-            for i in 0..m.floors.len() {
-                choice(mut v, "floor$i", m.floors[i].name, a.floor == .Some(i), .Floor(.Some(i)))
-            }
+    v.text("maps", "Maps", muted)
+    for i in 0..a.atlas.len() { choice(mut v, "map$i", title_of(a.atlas[i].key), i == a.at, .Map(i)) }
+    if m.floors.len() > 0 {
+        v.text("floors", "Floors", muted)
+        choice(mut v, "ground", "Ground", a.floor is .None, .Floor(.None))
+        for i in 0..m.floors.len() {
+            choice(mut v, "floor$i", m.floors[i].name, a.floor == .Some(i), .Floor(.Some(i)))
         }
-        v.text("layers", "Layers", muted)
-        if !m.svg.is_empty() && !m.tiles.is_empty() {
-            ui.kit.switch(mut v, "photo", "Satellite", a.photo, .Picture(!a.photo), .Dark)
-        }
-        ui.kit.switch(mut v, "extracts", "Extracts", a.show_extracts, .Extracts, .Dark)
-        ui.kit.switch(mut v, "trail", "Screenshot trail", a.show_trail, .Trail, .Dark)
-        if a.waiting > 0 { v.text("loading", "Loading ${a.waiting}", muted) }
-        if !a.problem.is_empty() { v.text("problem", a.problem, muted) }
     }
+    v.text("layers", "Layers", muted)
+    if !m.svg.is_empty() && !m.tiles.is_empty() {
+        ui.kit.switch(mut v, "photo", "Satellite", a.photo, .Picture(!a.photo), .Dark)
+    }
+    ui.kit.switch(mut v, "extracts", "Extracts", a.show_extracts, .Extracts, .Dark)
+    ui.kit.switch(mut v, "trail", "Screenshot trail", a.show_trail, .Trail, .Dark)
+    if a.waiting > 0 { v.text("loading", "Loading ${a.waiting}", muted) }
+    if !a.problem.is_empty() { v.text("problem", a.problem, muted) }
 }
 
 priv fn blue(alpha: f32) -> ui.Color { ui.Color.srgb(63, 169, 255, alpha) }

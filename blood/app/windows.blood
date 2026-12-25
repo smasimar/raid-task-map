@@ -4,6 +4,7 @@ namespace raidmap
 pub extern service Win {
     fn folder(owner: u64, id: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW";
     fn reg_text(hive: u64, @ptr key: [u16], @ptr value: [u16], flags: u32, kind: u64, @ptr mut data: [u16], mut size: u32) -> i32 = "RegGetValueW";
+    fn shell_open(owner: u64, @ptr verb: [u16], @ptr file: [u16], args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
 }
 
 priv const DOCUMENTS: i32 = 5
@@ -39,6 +40,20 @@ pub fn from_wide(w: [u16]) -> str {
         if c < 0xD800 || c >= 0xE000 { std.text.push_scalar(mut out, c) }
     }
     out
+}
+
+/// True for a plain web address. The addresses come from downloaded data, and Windows would start a
+/// program for a file name.
+pub fn is_web_page(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) > '~' || url.byte(i) == '"' { return false } }
+    true
+}
+
+/// Opens a page in the browser of the PC.
+pub fn open_page(url: str) -> bool needs { Win } {
+    if !is_web_page(url) { return false }
+    Win.shell_open(0, wide("open"), wide(url), 0, 0, 1) > 32
 }
 
 /// The real Documents folder; OneDrive can move it.

@@ -25,8 +25,7 @@ The Python tests of a part are ported with its code.
   `config.json` from the current folder.
 - `%LOCALAPPDATA%/raid-task-map/view.json` keeps the open map, the switches and the trail.
 
-A new trail starts with a new raid, by the start time of its first map. The Python app uses the raid
-id, which local raids do not have.
+A new trail starts with a new raid, by the start time of its first map: local raids have no raid id.
 
 ## Open points
 

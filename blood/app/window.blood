@@ -29,8 +29,21 @@ priv fn button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKin
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
 }
 
+/// A checkbox with its text. The one of the library cuts off the bottom of letters such as "g".
 priv fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, s: Switch) {
-    ui.kit.checkbox(mut v, key, label, if on { .Checked } else { .Unchecked }, .Flip(s), .Dark)
+    let t = ui.Theme.dark()
+    v.stack(key, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+        let id = v.scope_id().child("action")
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 4.0, right: 8.0, bottom: 4.0 }, bg: .Some(ui.Color.clear()) }), .Flip(s))
+        v.describe_switch(on)
+        v.row("over", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let look = v.style(ui.Style { radius: 4.0, border_w: if on { 0.0 } else { 1.5 }, bg: .Some(if on { t.accent } else { t.bg }), border: if on { .None } else { .Some(paint_of(0x6b7580)) }, focus_for: id })
+            v.stack("box", ui.Box { style: look, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                if on { v.system_symbol("mark", "checkmark", 16.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: paint_of(0xffffff) }) }
+            }
+        }
+    }
 }
 
 pub fn draw(p: Panel, mut v: ui.View<Msg>) {
@@ -279,15 +292,15 @@ priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
             v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
             v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(t.text) })) }
             v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
-            if !l.load.is_empty() { button(mut v, "load", "Download now", .Ghost, .Do(.Load { what: l.load.clone(), mode: f.mode.clone() })) }
+            if !l.load.is_empty() { button(mut v, "load", "Download now", .Secondary, .Do(.Load { what: l.load.clone(), mode: f.mode.clone() })) }
             inked(mut v, "word", l.word, ink)
         }
     }
     v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         heading(mut v, "h", "Activity")
         v.space()
-        button(mut v, "copy", "Copy", .Ghost, .CopyActivity)
-        button(mut v, "logs", "Open logs folder", .Ghost, .OpenLogs)
+        button(mut v, "copy", "Copy", .Secondary, .CopyActivity)
+        button(mut v, "logs", "Open logs folder", .Secondary, .OpenLogs)
     }
     v.col("activity", ui.Box { gap: 3.0, style: plate(mut v) }) { mut v =>
         if f.activity.is_empty() { hint(mut v, "none", "Nothing yet.") }
@@ -326,6 +339,19 @@ priv fn about_page(mut v: ui.View<Msg>) {
 
 // ---------------------------------------------------------------- the loop
 
+/// The controls act when the button goes down, not when it comes up. The library acts on the release,
+/// so this gives it the release at once, at the same place. The scroll bar follows the pointer itself and is not a pressed control.
+priv fn act_on_press(mut w: ui.Scene<Msg>, mut p: Panel, got: [ui.engine.HostEvent]) {
+    if w.pressed().is_none() { return }
+    for i in 0..got.len() {
+        let at = got.len() - 1 - i
+        if got[at].kind == ui.engine.EV_DOWN {
+            w.input_with(mut p, .Up { x: got[at].a.to_f32() / 16.0, y: got[at].b.to_f32() / 16.0 }, draw, on)
+            return
+        }
+    }
+}
+
 /// Shows the window until it is closed or the program must stop.
 pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.Channel<Chore>, notes: std.sync.Channel<Noted>)
     needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { NoFile }
@@ -341,7 +367,10 @@ pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.
     let next: f64 = 0.0
     loop {
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+        // the list keeps the events of the last turn
+        for i in 0..into.len() { into[i].kind = 0u32 }
         if !sh.poll_inputs_with(8u64, mut into, mut w, mut p, text, draw, on) { break }
+        act_on_press(mut w, mut p, into)
         if desk.with_mutex({ c => c.stop }) { break }
         let asks: Vec<Ask> = []
         std.mem.swap(mut asks, mut p.asks)

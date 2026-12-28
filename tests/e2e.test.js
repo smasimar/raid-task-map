@@ -530,6 +530,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   w.__es.onmessage({ data: JSON.stringify({ type: "config" }) });
   await sleep(100);
   assert(w.eval("canWrite()"), "a change in the window of the app reaches the page");
+  const iconLink = (html) => html.match(/<link rel="icon"[^>]*>/)?.[0];
+  const pageSource = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  assert(iconLink(pageSource)?.includes("%23" + pageSource.match(/--q-task:#(\w+)/)[1]), "the icon of the page has the color of the task marker");
+  assert(iconLink(pageSource) === iconLink(fs.readFileSync(path.join(__dirname, "..", "blood", "app", "server.blood"), "utf8")), "the page that asks for the key has the same icon");
   const lines = [...d.querySelectorAll("#questList .step, .tobj")].filter((x) => x.querySelector(".pbtn"));
   const single = lines.filter((x) => x.querySelectorAll(".pbtn, input").length === 1);
   assert(single.length && single.every((x) => /^\S+$/.test(x.querySelector(".lastword")?.textContent.trim() || "") && x.querySelector(".lastword .pbtn")), "a single button stays with the last word of its step");

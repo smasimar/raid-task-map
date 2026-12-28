@@ -24,6 +24,10 @@ pub shareable extern service Win {
     fn show_window(window: u64, how: i32) -> i32 = "ShowWindow";
     fn is_small(window: u64) -> i32 = "IsIconic";
     fn to_front(window: u64) -> i32 = "SetForegroundWindow";
+    fn this_module(name: u64) -> u64 = "GetModuleHandleW";
+    fn metric(which: i32) -> i32 = "GetSystemMetrics";
+    fn load_image(module: u64, name: u64, kind: u32, width: i32, height: i32, flags: u32) -> u64 = "LoadImageW";
+    fn send(window: u64, message: u32, a: u64, b: u64) -> u64 = "SendMessageW";
     fn message(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
 }
 
@@ -105,6 +109,18 @@ pub fn show_window() needs { Win } {
     // 9: as it was before it was minimized
     if Win.is_small(w) != 0 { let _ = Win.show_window(w, 9) }
     let _ = Win.to_front(w)
+}
+
+/// Gives the window the icon of the program. A build without release.py has none, and Windows shows its own.
+pub fn set_icon() needs { Win } {
+    let w = Win.find_window(wide(WINDOW_CLASS), wide("Raid Task Map"))
+    if w == 0 { return }
+    // WM_SETICON: 0 is the small icon (title bar), 1 the large one (taskbar)
+    for i in 0..2 {
+        let side = Win.metric(if i == 0 { 49 } else { 11 })
+        let icon = Win.load_image(Win.this_module(0), 1, 1, side, side, 0)
+        if icon != 0 { let _ = Win.send(w, 0x80, i, icon) }
+    }
 }
 
 /// The options, for a start with no console.

@@ -66,7 +66,7 @@ fn respond(r: Reply) -> http.Response {
     if r.stale { out.with_header("X-Stale", "1") } else { move out }
 }
 
-priv const KEY_PAGE: str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Raid Task Map</title>
+priv const KEY_PAGE: str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 0L32 16L16 32L0 16Z' fill='%238de736'/%3E%3Cpath d='M16 3L29 16L16 29L3 16Z' fill='%23101214'/%3E%3Cpath d='M16 7L25 16L16 25L7 16Z' fill='%238de736'/%3E%3C/svg%3E"><title>Raid Task Map</title>
 <style>body{background:#15181c;color:#d8dce2;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}form{max-width:300px;padding:20px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin-top:10px;border-radius:6px;border:1px solid #3a4149;background:#20252b;color:inherit}button{background:#3b6ea5;border:0}a{color:#8ab4e8}</style></head>
 <body><form action="/"><b>Raid Task Map</b><div>Type the key from the Raid Task Map window on the PC, under "Other devices".</div><input name="key" aria-label="Key" autocomplete="off" autocapitalize="none" autofocus required><button>Open</button><p><a href="/mini">Show only the map, without a key</a></p></form></body></html>"##
 

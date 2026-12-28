@@ -64,7 +64,8 @@ off at first.
 1. Set the new version in `app/update.blood` (`VERSION`) and `app/package.blood`.
 2. Run `py -3 blood/release.py <output folder>`. It makes `raid-task-map.exe` and `NOTICES.txt` with
    the licenses of the Blood libraries.
-   It also marks the file as a window program: without that, Windows opens a console with it.
+   It also puts the icon into the file (`icon.py`), and marks it as a window program: without that, Windows
+   opens a console with it.
 3. Make a GitHub release with the tag `v` + version, both files, and the patch notes as its text.
 
 At start (if the settings allow it) the program reads the GitHub releases, and the page and the window

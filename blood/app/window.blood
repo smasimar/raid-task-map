@@ -372,6 +372,7 @@ pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.
     let sh = ui.Window.open(WIDTH, HEIGHT, "Raid Task Map", .Dark, .Standard { min_w_pt: 520.0, min_h_pt: 360.0 })
     if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
     if !sh.font(TITLES, title_font(), ui.FACE_SEMIBOLD) { let _ = sh.font(TITLES, "Bahnschrift", ui.FACE_MEDIUM) }
+    set_icon()
     let p = Panel.new(look(desk))
     let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })

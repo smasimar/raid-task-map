@@ -75,4 +75,6 @@ the [Google Fonts repository](https://github.com/google/fonts/tree/main/ofl/chak
 - Do not use text characters or emoji as icons. They look different on each device.
 - An icon has the color of its text. The key is orange, as on the map.
 - A button with only an icon has a `title`.
+- The icon of the app is the task marker of the map, with wider lines. It is in `<link rel="icon">` of `index.html`
+  and again in `KEY_PAGE` of `server.blood`. `blood/icon.py` draws it for the program from the one in `index.html`.
 - An arrow before a name shows that a click opens or closes the steps.

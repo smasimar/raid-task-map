@@ -6,7 +6,8 @@
 2. Gets the packages and builds the program with "blood build app --release", in a new store.
 3. Marks it as a window program, so that Windows opens no console with it. Blood 0.0.22 has no
    setting for this: it is one number in the header of the file.
-4. Joins the licenses of Blood, its libraries and the title font, which are part of the program, in
+4. Puts the icon into it (icon.py).
+5. Joins the licenses of Blood, its libraries and the title font, which are part of the program, in
    NOTICES.txt.
 
 The version is VERSION in app/update.blood. Make a GitHub release with the tag "v" + VERSION and
@@ -24,6 +25,7 @@ import tempfile
 from pathlib import Path
 
 import embed
+import icon
 
 HERE = Path(__file__).resolve().parent
 NAME = "raid-task-map.exe"
@@ -71,8 +73,9 @@ def main() -> None:
         for args in (["pkg", "fetch"], ["build", "app", "--release", "-o", exe.as_posix()]):
             if subprocess.run([blood, *args], cwd=HERE, env=env).returncode != 0:
                 sys.exit(f"blood {args[0]} failed: no release was made")
-    data = bytes(no_console(bytearray(exe.read_bytes())))
-    exe.write_bytes(data)
+    exe.write_bytes(no_console(bytearray(exe.read_bytes())))
+    icon.add_icon(exe)
+    data = exe.read_bytes()
     (out / "NOTICES.txt").write_text(notices(), encoding="utf-8")
     print(f"{exe}\nversion {version}, {len(data)} bytes\nsha256 {hashlib.sha256(data).hexdigest()}")
 

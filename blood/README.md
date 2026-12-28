@@ -7,6 +7,7 @@ the page, `index.html`.
 |---|---|
 | `run.blood` | Options, start, restart after an update |
 | `window.blood`, `panel.blood` | The window: what it shows, and what a click changes |
+| `design.blood` | Colors, space and controls of the window: [Design System](../docs/design.md) |
 | `win/text.c` | Sharper small text in the window (whole pixels) |
 | `settings.blood` | Saves the settings; downloads that the window starts |
 | `server.blood` | HTTP server, live events, access of other devices |

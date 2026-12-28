@@ -1,72 +1,57 @@
 /// The window of the program: settings, status and credits.
 namespace raidmap
 
-priv const OK_INK: u32 = 0x7fd45a
-priv const BAD_INK: u32 = 0xff785a
-priv const WAIT_INK: u32 = 0xe8c36a
 /// The Status tab fits in this size.
 priv const WIDTH: f32 = 760.0
 priv const HEIGHT: f32 = 596.0
 
-priv fn paint_of(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
-
 priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
-    v.text(key, text, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0 } }))
+    v.text(key, text, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: S1, right: 0.0, bottom: 0.0 } }))
 }
 
 priv fn inked(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color) {
     v.text(key, text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }))
 }
 
-priv fn hint(mut v: ui.View<Msg>, key: str, text: str) { inked(mut v, key, text, ui.Theme.dark().muted) }
-priv fn told(mut v: ui.View<Msg>, key: str, text: str, ok: bool) { inked(mut v, key, text, paint_of(if ok { OK_INK } else { BAD_INK })) }
-
-priv fn plate(mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(paint_of(0x171b1f)), radius: 8.0, border_w: 1.0, border: .Some(paint_of(0x262c33)), pad: ui.Insets.all(12.0) })
-}
-
-priv fn button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, move msg: Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
-}
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str) { inked(mut v, key, text, paint_of(MUTED)) }
+priv fn told(mut v: ui.View<Msg>, key: str, text: str, ok: bool) { inked(mut v, key, text, paint_of(if ok { GOOD } else { DANGER })) }
 
 /// A checkbox with its text. The one of the library cuts off the bottom of letters such as "g".
 priv fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, s: Switch) {
-    let t = ui.Theme.dark()
-    v.stack(key, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+    v.stack(key, ui.Box { h: .Fixed { pt: H } }) { mut v =>
         let id = v.scope_id().child("action")
-        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 4.0, right: 8.0, bottom: 4.0 }, bg: .Some(ui.Color.clear()) }), .Flip(s))
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { pad: ui.Insets { left: S5, top: S1, right: S2, bottom: S1 }, bg: .Some(ui.Color.clear()), color: .Some(paint_of(TEXT)) }), .Flip(s))
         v.describe_switch(on)
         v.row("over", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.decorative()
-            let look = v.style(ui.Style { radius: 4.0, border_w: if on { 0.0 } else { 1.5 }, bg: .Some(if on { t.accent } else { t.bg }), border: if on { .None } else { .Some(paint_of(0x6b7580)) }, focus_for: id })
-            v.stack("box", ui.Box { style: look, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
-                if on { v.system_symbol("mark", "checkmark", 16.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: paint_of(0xffffff) }) }
+            let look = v.style(ui.Style { radius: R1, border_w: 1.0, bg: .Some(paint_of(if on { ACCENT } else { SUNK })), border: .Some(paint_of(if on { ACCENT } else { EDGE_HOVER })), focus_for: id })
+            v.stack("box", ui.Box { style: look, w: .Fixed { pt: S4 }, h: .Fixed { pt: S4 } }) { mut v =>
+                if on { v.system_symbol("mark", "checkmark", 16.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: paint_of(INK) }) }
             }
         }
     }
 }
 
 pub fn draw(p: Panel, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         page(p, mut v)
-        ui.kit.dialog(mut v, "leave", p.leaving, "The game is running", .Dark, .Stay) { mut v =>
-            v.text("t", "If you close the app, the map stops following your raid and your tasks.", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
-            v.row("b", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        question(mut v, "leave", p.leaving, "The game is running", .Stay) { mut v =>
+            v.text("t", "If you close the app, the map stops following your raid and your tasks.", v.style(ui.Style { color: .Some(paint_of(MUTED)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
+            v.row("b", ui.Box { gap: S2, align: .Center }) { mut v =>
                 v.space()
-                button(mut v, "stay", "Keep open", .Secondary, .Stay)
-                button(mut v, "go", "Close the app", .Primary, .Leave)
+                button(mut v, "stay", "Keep open", .Main, .Stay)
+                button(mut v, "go", "Close the app", .Risk, .Leave)
             }
         }
     }
 }
 
 priv fn page(p: Panel, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
-        v.row("top", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(paint_of(GROUND)) }) }) { mut v =>
+        let bar = v.style(ui.Style { bg: .Some(paint_of(PANEL)) })
+        v.row("top", ui.Box { gap: S2, align: .Center, pad: ui.Insets.xy(S3, S2), style: bar }) { mut v =>
             for (pane, name) in [(Pane.Status, "Status"), (Pane.Settings, "Settings"), (Pane.About, "About")] {
-                button(mut v, name, name, if p.pane == pane { .Secondary } else { .Ghost }, .Show(pane))
+                button(mut v, name, name, if p.pane == pane { .Here } else { .Tab }, .Show(pane))
             }
             v.space()
             if !p.line.is_empty() {
@@ -74,24 +59,25 @@ priv fn page(p: Panel, mut v: ui.View<Msg>) {
                 v.space()
             }
             hint(mut v, "url", "localhost:${p.now.port}")
-            button(mut v, "open", "Open the map", .Primary, .Page("http://localhost:${p.now.port}/"))
+            button(mut v, "open", "Open the map", .Main, .Page("http://localhost:${p.now.port}/"))
         }
+        v.rect("edge", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(paint_of(LINE)) }) })
         if p.now.broken {
-            v.col("broken", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+            v.col("broken", ui.Box { pad: ui.Insets { left: S3, top: S2, right: S3, bottom: 0.0 } }) { mut v =>
                 told(mut v, "l", "config.json is not valid, so the settings are used but not saved. Correct or delete the file, and start again.", false)
             }
         }
         if p.now.update == "available" || p.now.update == "updated" {
-            v.row("new", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
-                inked(mut v, "l", p.now.update_line(), paint_of(WAIT_INK))
+            v.row("new", ui.Box { gap: S2, align: .Center, pad: ui.Insets { left: S3, top: S2, right: S3, bottom: 0.0 } }) { mut v =>
+                inked(mut v, "l", p.now.update_line(), paint_of(WARN))
                 v.space()
-                if p.now.update == "available" { button(mut v, "go", "Update", .Secondary, .Do(.Install)) } else { button(mut v, "again", "Restart now", .Secondary, .Restart) }
+                if p.now.update == "available" { button(mut v, "go", "Update", .Main, .Do(.Install)) } else { button(mut v, "again", "Restart now", .Main, .Restart) }
             }
         }
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             // each tab has its own scroll place
             v.scroll(pane_key(p.pane), ui.Box { h: .Fill }) { mut v =>
-                v.col("in", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 4.0, bottom: 8.0 } }) { mut v =>
+                v.col("in", ui.Box { gap: S2, pad: ui.Insets { left: S3, top: S3, right: 0.0, bottom: S3 } }) { mut v =>
                     match p.pane {
                         .Settings => settings_page(p, mut v)
                         .Status => status_page(p, mut v)
@@ -115,14 +101,14 @@ priv fn pane_key(pane: Pane) -> str {
 /// The library has no scroll bar. The space for it is always there, so the content does not move.
 priv fn scroll_bar(b: Bar, mut v: ui.View<Msg>) {
     if !b.needed() {
-        v.spacer("bar", .Fixed { pt: 12.0 }, .Fill)
+        v.spacer("bar", .Fixed { pt: S3 }, .Fill)
         return
     }
     let (top, size) = b.thumb()
-    v.col("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(paint_of(0x171b1f)) }) }) { mut v =>
+    v.col("bar", ui.Box { w: .Fixed { pt: S3 }, h: .Fill }) { mut v =>
         v.spacer("above", .Fill, .Fixed { pt: top })
         v.row("line", ui.Box { h: .Fixed { pt: size }, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-            v.rect("thumb", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { radius: 4.0, bg: .Some(paint_of(0x5a646f)) }) })
+            v.rect("thumb", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { radius: R2, bg: .Some(paint_of(EDGE)) }) })
         }
     }
     v.on_input { move ev =>
@@ -155,15 +141,12 @@ priv fn follow_bar(mut w: ui.Scene<Msg>, mut p: Panel) {
 
 priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
     let f = p.now
-    let t = ui.Theme.dark()
     heading(mut v, "tt", "TarkovTracker")
-    v.col("ttbox", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+    v.col("ttbox", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         hint(mut v, "l", "TarkovTracker.org API token")
         // the text of a token is not shown: someone can see your screen
-        let id = v.scope_id().child("token")
         let secret = !p.token.value.is_empty()
-        let look = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: id, bg: .Some(t.bg), color: .Some(if secret { t.bg } else { t.text }), border_w: 1.0, border: .Some(t.border) })
-        v.text_field("token", "PVP_… or PVE_…  (leave empty to keep the current one)", p.token, .{ style: look }, { move c => Msg.Type { which: .Token, change: c } })
+        field(mut v, "token", "PVP_… or PVE_…  (leave empty to keep the current one)", p.token, if secret { SUNK } else { TEXT }, { move c => Msg.Type { which: .Token, change: c } })
         v.on_key(.Enter, ui.Mods {}, .Entered)
         if secret { hint(mut v, "secret", "${p.token.value.trim().len()} characters for ${mode_name(mode_of_token(p.token.value.trim()))}, not shown here. Press Enter to use them.") }
         let modes = f.modes()
@@ -172,17 +155,9 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
         if modes.is_empty() { told(mut v, "have", "No token saved yet. Create one on tarkovtracker.org → Settings → API Tokens.", false) }
         else { told(mut v, "have", "Saved: $saved. Paste a token for a different mode to add it; each mode has its own token.", true) }
         if modes.len() > 1 {
-            let names: Vec<str> = []
-            let at: u64 = 0
-            for i in 0..modes.len() {
-                names.push(mode_name(modes[i]))
-                if modes[i] == p.draft.mode { at = i }
-            }
-            v.row("mode", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.row("mode", ui.Box { gap: S2, align: .Center }) { mut v =>
                 hint(mut v, "l", "Game mode")
-                v.col("m", ui.Box { w: .Fixed { pt: 170.0 }, h: if p.modes_open { .Hug } else { .Fixed { pt: 34.0 } } }) { mut v =>
-                    ui.kit.select(mut v, "mode", "Game mode", names, .Some(at), p.modes_open, .Dark, .OpenModes, { i => Msg.PickMode(i) })
-                }
+                for i in 0..modes.len() { button(mut v, "m$i", mode_name(modes[i]), if modes[i] == p.draft.mode { .Here } else { .Plain }, .PickMode(i)) }
                 hint(mut v, "h", "While the game runs, its own mode is used.")
             }
         }
@@ -190,36 +165,36 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
         if f.config.write_tracker && f.can_write == .Some(false) {
             told(mut v, "rights", "The ${mode_name(f.mode)} token has no write permission. Create a token with \"Write progress\" on tarkovtracker.org.", false)
         } else { hint(mut v, "rights", "Sends the tasks you complete or fail in the game, and the steps you mark by hand. The token needs the \"Write progress\" permission.") }
-        v.row("read", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            button(mut v, "go", "Refresh progress", .Secondary, .Do(.Progress))
+        v.row("read", ui.Box { gap: S2, align: .Center }) { mut v =>
+            button(mut v, "go", "Refresh progress", .Plain, .Do(.Progress))
             hint(mut v, "h", "The app also reads your progress every 2 minutes.")
         }
     }
 
     heading(mut v, "folders", "Folders")
-    v.col("dirs", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+    v.col("dirs", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         hint(mut v, "l1", "EFT screenshots folder")
-        ui.kit.field(mut v, "shots", "Leave empty for the usual folder", p.shots, .Dark, { move c => Msg.Type { which: .Shots, change: c } })
+        field(mut v, "shots", "Leave empty for the usual folder", p.shots, TEXT, { move c => Msg.Type { which: .Shots, change: c } })
         v.on_key(.Enter, ui.Mods {}, .Entered)
         if f.stats.shots_found { told(mut v, "s", "Folder found. Bind a screenshot key in EFT (Settings → Controls).", true) }
         else { told(mut v, "s", "Folder not found. It is usually Documents\\Escape From Tarkov\\Screenshots.", false) }
         switch_row(mut v, "delete", "Delete each screenshot after reading its position", p.draft.delete_shots, .DeleteShots)
         hint(mut v, "l2", "EFT logs folder")
-        ui.kit.field(mut v, "logs", "Leave empty to find it automatically", p.logs, .Dark, { move c => Msg.Type { which: .Logs, change: c } })
+        field(mut v, "logs", "Leave empty to find it automatically", p.logs, TEXT, { move c => Msg.Type { which: .Logs, change: c } })
         v.on_key(.Enter, ui.Mods {}, .Entered)
         if f.stats.session.is_empty() { told(mut v, "g", "Game logs not found. Type the path of the Logs folder in the game folder.", false) }
         else { told(mut v, "g", "Reading ${f.logs_dir}", true) }
     }
 
     heading(mut v, "auto", "Automatic actions")
-    v.col("autos", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+    v.col("autos", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         switch_row(mut v, "tick", "Tick a task when you accept it in the game, and untick it when you complete or fail it", p.draft.auto_tick, .AutoTick)
         switch_row(mut v, "map", "Select the map when a raid loads", p.draft.auto_map, .AutoMap)
         switch_row(mut v, "view", "Open the Map tab when a raid loads, and go back to the Tasks tab after it", p.draft.auto_view, .AutoView)
     }
 
     heading(mut v, "others", "Other devices")
-    v.col("lan", ui.Box { gap: 7.0, style: plate(mut v) }) { mut v =>
+    v.col("lan", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         switch_row(mut v, "on", "Show the map on a phone or laptop in your home network", p.draft.lan, .Lan)
         if !f.config.lan { hint(mut v, "off", "Off: only this PC can open the page. On: a device in your network can open it too.") }
         else if !f.lan_error.is_empty() { told(mut v, "bad", "Not open: ${f.lan_error}", false) }
@@ -227,14 +202,14 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
         else if f.addresses.is_empty() { told(mut v, "none", "This PC has no address in a home network.", false) }
         else {
             let first = "http://${f.addresses[0]}:${lan_port(f.port)}"
-            v.row("all", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.row("all", ui.Box { gap: S2, align: .Center }) { mut v =>
                 shared(mut v, "All tabs", first)
-                v.spacer("s", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+                v.spacer("s", .Fixed { pt: S4 }, .Fixed { pt: 1.0 })
                 hint(mut v, "k", "Key")
                 v.text("key", f.config.lan_key, address_style(mut v))
-                button(mut v, "new", "New key", .Secondary, .NewKey)
+                button(mut v, "new", "New key", .Plain, .NewKey)
             }
-            v.row("mini", ui.Box { gap: 10.0, align: .Center }) { mut v => shared(mut v, "Only the map", "$first/mini") }
+            v.row("mini", ui.Box { gap: S2, align: .Center }) { mut v => shared(mut v, "Only the map", "$first/mini") }
             if f.addresses.len() > 1 {
                 let rest = ""
                 for i in 1..f.addresses.len() { rest.push("${if i > 1 { " or " } else { "" }}${f.addresses[i]}") }
@@ -244,19 +219,19 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
     }
 
     heading(mut v, "updates", "Updates")
-    v.col("updatebox", ui.Box { gap: 8.0, style: plate(mut v) }) { mut v =>
+    v.col("updatebox", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         switch_row(mut v, "auto", "Look for a new version on GitHub when the app starts", p.draft.auto_update, .AutoUpdate)
         if f.update == "error" { told(mut v, "line", f.update_line(), false) } else { hint(mut v, "line", f.update_line()) }
-        v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            button(mut v, "check", "Check for updates", .Secondary, .Do(.CheckUpdate))
-            button(mut v, "git", "GitHub page", .Secondary, .Page("https://github.com/smasimar/raid-task-map"))
-            button(mut v, "notes", if p.notes_open { "Hide the patch notes" } else { "Patch notes" }, .Secondary, .ShowNotes)
+        v.row("do", ui.Box { gap: S2, align: .Center }) { mut v =>
+            button(mut v, "check", "Check for updates", .Plain, .Do(.CheckUpdate))
+            button(mut v, "git", "GitHub page", .Plain, .Page("https://github.com/smasimar/raid-task-map"))
+            button(mut v, "notes", if p.notes_open { "Hide the patch notes" } else { "Patch notes" }, .Plain, .ShowNotes)
         }
         if p.notes_open { patch_notes(p, mut v) }
     }
 }
 
-priv fn address_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }) }
+priv fn address_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }) }
 
 /// An address to type on another device.
 priv fn shared(mut v: ui.View<Msg>, name: str, address: str) {
@@ -274,22 +249,21 @@ priv fn patch_notes(p: Panel, mut v: ui.View<Msg>) {
     for i in 0..n.notes.len() {
         let r = n.notes[i]
         let mark = if r.version == VERSION { "  (installed)" } else if later_version(r.version, VERSION) { "  (new)" } else { "" }
-        v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+        v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
         if !r.notes.is_empty() { hint(mut v, "b$i", r.notes) }
     }
 }
 
 priv fn stat_card(mut v: ui.View<Msg>, key: str, name: str, value: str) {
-    v.col(key, ui.Box { gap: 2.0, style: plate(mut v) }) { mut v =>
+    v.col(key, ui.Box { gap: S0, style: plate(mut v) }) { mut v =>
         hint(mut v, "k", name)
-        v.text("v", value, v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) }))
+        v.text("v", value, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) }))
     }
 }
 
 priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
     let f = p.now
-    let t = ui.Theme.dark()
-    v.row("cards", ui.Box { gap: 8.0 }) { mut v =>
+    v.row("cards", ui.Box { gap: S2 }) { mut v =>
         stat_card(mut v, "mode", "Game mode", mode_name(if f.game_mode.is_empty() { f.mode } else { f.game_mode }))
         stat_card(mut v, "lines", "Log lines read", "${f.stats.lines}")
         stat_card(mut v, "wait", "Changes waiting", "${f.pending}")
@@ -297,34 +271,36 @@ priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
     }
     heading(mut v, "links", "Connections")
     let rows = f.links()
-    for i in 0..rows.len() {
-        let l = rows[i]
-        let ink = match l.health {
-            .Good => paint_of(OK_INK)
-            .Wait => paint_of(WAIT_INK)
-            .Fail => paint_of(BAD_INK)
-            .Off => t.muted
-        }
-        // the height of a button, so that the rows with and without one are the same
-        v.row("link$i", ui.Box { h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
-            v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(t.text) })) }
-            v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
-            if !l.load.is_empty() { button(mut v, "load", "Download now", .Secondary, .Do(.Load { what: l.load.clone(), mode: f.mode.clone() })) }
-            inked(mut v, "word", l.word, ink)
+    v.col("links_all", ui.Box { gap: S1 }) { mut v =>
+        for i in 0..rows.len() {
+            let l = rows[i]
+            let ink = match l.health {
+                .Good => paint_of(GOOD)
+                .Wait => paint_of(WARN)
+                .Fail => paint_of(DANGER)
+                .Off => paint_of(MUTED)
+            }
+            // the height of a button, so that the rows with and without one are the same
+            v.row("link$i", ui.Box { h: .Fixed { pt: H }, gap: S2, align: .Center, pad: ui.Insets.xy(S1, 0.0) }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
+                v.col("n", ui.Box { w: .Fixed { pt: 110.0 } }) { mut v => v.text("name", l.name, v.style(ui.Style { color: .Some(paint_of(TEXT)) })) }
+                v.col("d", ui.Box {}) { mut v => hint(mut v, "detail", l.detail) }
+                if !l.load.is_empty() { button(mut v, "load", "Download now", .Plain, .Do(.Load { what: l.load.clone(), mode: f.mode.clone() })) }
+                inked(mut v, "word", l.word, ink)
+            }
         }
     }
-    v.row("act", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.text("h", "Activity", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+    v.row("act", ui.Box { gap: S2, align: .Center, pad: ui.Insets { left: 0.0, top: S1, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("h", "Activity", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
         v.space()
-        button(mut v, "copy", "Copy", .Secondary, .CopyActivity)
-        button(mut v, "logs", "Open logs folder", .Secondary, .OpenLogs)
+        button(mut v, "copy", "Copy", .Plain, .CopyActivity)
+        button(mut v, "logs", "Open logs folder", .Plain, .OpenLogs)
     }
-    v.col("activity", ui.Box { gap: 3.0, style: plate(mut v) }) { mut v =>
+    v.col("activity", ui.Box { gap: S1, style: plate(mut v) }) { mut v =>
         if f.activity.is_empty() { hint(mut v, "none", "Nothing yet.") }
         for i in 0..f.activity.len() {
             let h = f.activity[i]
-            inked(mut v, "l$i", "${clock_of(h.time)}  ${h.kind}  ${h.text}", if h.bad { paint_of(BAD_INK) } else { t.muted })
+            inked(mut v, "l$i", "${clock_of(h.time)}  ${h.kind}  ${h.text}", if h.bad { paint_of(DANGER) } else { paint_of(MUTED) })
         }
     }
 }
@@ -342,13 +318,13 @@ priv const LINKS: [(str, str); 8] = [
 
 priv fn about_page(mut v: ui.View<Msg>) {
     heading(mut v, "about", "About, credits and licenses")
-    v.col("aboutbox", ui.Box { gap: 9.0, style: plate(mut v) }) { mut v =>
+    v.col("aboutbox", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         hint(mut v, "a", "Raid Task Map $VERSION is free software under the GNU General Public License, version 3. It comes with no warranty.")
         hint(mut v, "b", "Maps: tarkov.dev and their authors (Shebuka and others), CC BY-NC-SA 4.0. Their license does not allow commercial use or use in cheat software. Game data: the tarkov.dev API. Task progress: TarkovTracker.org.")
         hint(mut v, "c", "Game log reading is ported from TarkovMonitor (GPL-3.0). Map library: Leaflet (BSD 2-Clause). Made with the Blood language and its libraries (MIT).")
         for half in 0..2u64 {
-            v.row("web$half", ui.Box { gap: 6.0 }) { mut v =>
-                for i in half * 4..half * 4 + 4 { button(mut v, "w$i", LINKS[i].0, .Secondary, .Page(LINKS[i].1.clone())) }
+            v.row("web$half", ui.Box { gap: S2 }) { mut v =>
+                for i in half * 4..half * 4 + 4 { button(mut v, "w$i", LINKS[i].0, .Plain, .Page(LINKS[i].1.clone())) }
             }
         }
         hint(mut v, "d", "Not affiliated with or approved by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited. This app reads only the log files of the game and the names of your screenshots, and looks if the game is in the list of programs of Windows. The license agreement of the game does not give permission for tools that do this; use the app at your own risk.")

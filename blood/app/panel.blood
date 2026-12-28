@@ -14,7 +14,6 @@ pub enum Msg {
     Show(Pane)
     Type { which: Input, change: ui.FieldChange }
     Flip(Switch)
-    OpenModes
     PickMode(u64)
     /// Enter in a text field.
     Entered
@@ -49,7 +48,6 @@ pub struct Panel {
     logs: ui.TextField = ui.TextField {}
     /// The switches and the game mode. A click changes them here, and the loop saves them at once.
     draft: Choices = Choices {}
-    modes_open: bool = false
     /// Text that is not saved yet: it is when you press Enter, go out of the field or paste a token.
     typed: bool = false
     /// The result of the last click, whether it is a fault, and when it goes away.
@@ -200,7 +198,6 @@ pub fn Facts.modes(f: Facts) -> Vec<str> {
 }
 
 pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if !(msg is .OpenModes) { p.modes_open = false }
     match msg {
         .Show(pane) => p.pane = pane
         .Type { which, change } => {
@@ -224,7 +221,6 @@ pub fn on(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             p.asks.push(.Save)
         }
-        .OpenModes => p.modes_open = !p.modes_open
         .PickMode(i) => {
             let modes = p.now.modes()
             if i < modes.len() && modes[i] != p.draft.mode {

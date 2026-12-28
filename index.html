@@ -7,127 +7,164 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
-  :root { --bg:#14171a; --panel:#1d2227; --line:#30363d; --text:#e6e6e6; --muted:#9aa4ad; --accent:#e5e200; --pmc:#00e599; --ex-pmc:#22e5e5; --ex-scav:#8fd3ff; --transit:#ff5fc8; --q-task:#8de736; --q-tool:#3d8bff; --q-item:#ffd23f; --q-stash:#b04dff; --q-key:#ff2d2d; --q-area:#ff3b30; --lock:#f6a049; --danger:#ff6b6b; }
+  /* The design system: docs/design.md. blood/app/design.blood has the same values for the window. */
+  :root {
+    /* surfaces, from low to high: a field is cut into the page, a button stands on it */
+    --sunk:#0f1215; --bg:#14171a; --panel:#1d2227; --raised:#272d33; --raised-hover:#323a41; --glass:rgba(20,23,26,.78); --void:#0c0e10;
+    /* edges: line = parts of one surface, edge = something you can use, edge-hover = the pointer is on it */
+    --line:#30363d; --edge:#434c55; --edge-hover:#6b7580;
+    --text:#e6e6e6; --muted:#9aa4ad; --ink:#101214;
+    /* meaning: accent = on or yours, good, warn, danger, note */
+    --accent:#e5e200; --good:#00e599; --warn:#e0c050; --danger:#ff6b6b; --note:#7ab8f0;
+    --plate:linear-gradient(#f1f3f4, #b9c0c4);   /* you are here: the open tab, trader or route */
+    /* space: steps of 4 px, and 2 px inside small things */
+    --s0:2px; --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:40px;
+    --r1:2px; --r2:4px;       /* corners: marks, then controls and panels */
+    --h:28px; --h-small:20px; /* heights: controls, then controls inside a line of text */
+    /* marks on the map */
+    --ex-pmc:#22e5e5; --ex-scav:#8fd3ff; --transit:#ff5fc8; --q-task:#8de736; --q-tool:#3d8bff; --q-item:#ffd23f; --q-stash:#b04dff; --q-key:#ff2d2d; --q-area:#ff3b30; --lock:#f6a049;
+  }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
   /* the map always has the full area, so it keeps its size; the Tasks view lies on top of it */
   #app { display:grid; grid-template-columns: 1fr; grid-template-rows: auto 1fr; height:100%; }
   #app:not(.tab-tasks) aside { display:none; }
   #app:not(.tab-map) .maptool { display:none; }
-  .floorbtn { padding:5px 7px; margin-left:-6px; }   /* level buttons: close to the floor list */
-  .floorbtn:disabled { opacity:.35; cursor:default; }
-  .toolsep { width:1px; height:20px; background:#58616b; }   /* between the map controls and the List button */
-  #tabs { display:flex; margin-right:10px; filter:drop-shadow(0 1px 0 #000); }
-  .tab { all:unset; box-sizing:border-box; cursor:pointer; height:30px; padding:0 30px 0 18px; margin-right:-12px; display:flex; align-items:center; gap:7px;
-    font-size:13px; letter-spacing:.06em; text-transform:uppercase; white-space:nowrap; color:#c5cbce;
-    background:linear-gradient(#2b3236, #1f2529); clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 100%, 0 100%); }
-  .tab:first-child { border-radius:3px 0 0 3px; }
-  .tab:hover { color:#fff; background:linear-gradient(#374045, #272e33); }
-  .tab.on { position:relative; z-index:1; color:#101214; font-weight:700; background:linear-gradient(#f1f3f4, #b9c0c4); }
+  .floorbtn { padding:0 var(--s2); margin-left:calc(-1 * var(--s1)); }   /* level buttons: close to the floor list */
+  button:disabled { opacity:.4; cursor:default; }
+  .toolsep { width:1px; height:var(--h-small); background:var(--edge); }   /* between the map controls and the List button */
+  #tabs { display:flex; margin-right:var(--s2); filter:drop-shadow(0 1px 0 #000); }
+  .tab { all:unset; box-sizing:border-box; cursor:pointer; height:var(--h); padding:0 28px 0 var(--s4); margin-right:-12px; display:flex; align-items:center; gap:var(--s2);
+    font-size:13px; letter-spacing:.06em; text-transform:uppercase; white-space:nowrap; color:var(--text);
+    background:var(--raised); clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 100%, 0 100%); }
+  .tab:first-child { border-radius:var(--r1) 0 0 var(--r1); }
+  .tab:hover { background:var(--raised-hover); }
+  .tab.on { position:relative; z-index:1; color:var(--ink); font-weight:700; background:var(--plate); }
+  .tab.on .beta { color:inherit; }
   .tab svg { width:14px; height:14px; flex:none; fill:currentColor; }
-  header { grid-column: 1 / -1; grid-row:1; display:flex; gap:8px 10px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header { grid-column: 1 / -1; grid-row:1; display:flex; gap:var(--s2); align-items:center; padding:var(--s2) var(--s3); background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
   /* one row: name and tabs, map controls, status, then the raid timer at the right edge. When the
      map controls do not fit (class two-rows, set by layoutHeader), they go on a second row with the status.
      The status takes the room that is left and cuts its text with "…", so the header never changes its height. */
   #brand { display:flex; align-items:center; flex:none; order:1; }
-  #maptools { display:flex; gap:10px; align-items:center; flex:none; order:2; flex-wrap:wrap; }
-  #info { display:flex; gap:10px; align-items:center; flex:0 1 auto; min-width:0; max-width:calc(100% - var(--brand-w, 0px) - 180px); order:4; }   /* leaves room for the status */
-  header.two-rows #info { order:2; flex:1 1 0; min-width:calc(100% - var(--brand-w, 0px) - 10px); max-width:none; justify-content:flex-end; }   /* fills the first row; a long TarkovTracker error is cut, not put on a third row */
+  #maptools { display:flex; gap:var(--s2); align-items:center; flex:none; order:2; flex-wrap:wrap; }
+  #info { display:flex; gap:var(--s2); align-items:center; flex:0 1 auto; min-width:0; max-width:calc(100% - var(--brand-w, 0px) - 180px); order:4; }   /* leaves room for the status */
+  header.two-rows #info { order:2; flex:1 1 0; min-width:calc(100% - var(--brand-w, 0px) - 8px); max-width:none; justify-content:flex-end; }   /* fills the first row; a long TarkovTracker error is cut, not put on a third row */
   #raidTimer { flex:none; } #writesNote { min-width:0; }
   header.two-rows #maptools { order:4; }
   header.two-rows #status { order:5; }
-  header h1 { font-size:15px; margin:0 8px 0 0; font-weight:600; }
-  select, button, input[type=text], input[type=password] { background:#0f1215; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; }
-  button { cursor:pointer; }
-  button:hover { border-color:#58616b; }
+  header h1 { font-size:15px; margin:0 var(--s2) 0 0; font-weight:600; }
+  /* controls: all have the same height. Buttons and lists are raised; fields are sunk. */
+  select, button, input[type=text], input[type=password], input[type=number] { height:var(--h); padding:0 var(--s2); color:var(--text); border:1px solid var(--edge); border-radius:var(--r2); font:inherit; }
+  select, button { background:var(--raised); cursor:pointer; }
+  select:hover, button:hover { background:var(--raised-hover); border-color:var(--edge-hover); }
+  button:active { background:var(--sunk); }
+  input[type=text], input[type=password], input[type=number] { background:var(--sunk); border-color:var(--line); }
+  input[type=text]:hover, input[type=password]:hover, input[type=number]:hover { border-color:var(--edge-hover); }
+  input::placeholder { color:var(--muted); opacity:.8; }
+  button.on { border-color:var(--accent); color:var(--accent); }   /* a switch that is on */
+  button.main { background:var(--accent); border-color:var(--accent); color:var(--ink); font-weight:600; }   /* the usual next step; one in a box */
+  button.main:hover { filter:brightness(1.12); }
+  input[type=checkbox] { appearance:none; flex:none; width:16px; height:16px; margin:0; background:var(--sunk); border:1px solid var(--edge-hover); border-radius:var(--r1); cursor:pointer; }
+  input[type=checkbox]:hover { border-color:var(--text); }
+  input[type=checkbox]:checked { border-color:var(--accent); background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.200l2.800 2.800L11 4.300' fill='none' stroke='%23101214' stroke-width='2'/%3E%3C/svg%3E") center/14px; }
+  label:has(> input[type=checkbox]) { cursor:pointer; }
+  label:has(> input[type=checkbox]):hover { color:#fff; }
+  :focus-visible { outline:2px solid var(--text); outline-offset:1px; }   /* not yellow: yellow means on */
+  /* a tag tells a state. It is flat and has no edge, so it does not look like a button. */
+  .tstat, .stag { flex:none; padding:0 var(--s1); border-radius:var(--r1); background:color-mix(in srgb, var(--tag, var(--muted)) 16%, transparent); color:var(--tag, var(--muted)); font-size:11px; line-height:16px; white-space:nowrap; }
   #status { color:var(--muted); font-size:12px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1 1 0; min-width:0; order:3; }
   #status.err { color:var(--danger); }
-  #raidTimer { display:none; padding:3px 9px; border:1px solid var(--line); border-radius:6px; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #raidTimer { display:none; height:var(--h); padding:0 var(--s2); border:1px solid var(--line); border-radius:var(--r2); font-size:13px; line-height:26px; font-variant-numeric:tabular-nums; white-space:nowrap; }
   #raidTimer.on { display:block; }
   #writesNote { display:none; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #writesNote.on { display:block; }
   #writesNote.err { color:var(--danger); overflow:hidden; text-overflow:ellipsis; max-width:320px; }
-  .pbtn { all:unset; cursor:pointer; display:inline-block; text-indent:0; min-width:14px; text-align:center; padding:0 3px; margin-left:3px; border:1px solid var(--line); border-radius:4px; color:var(--muted); font-size:11px; line-height:15px; }
-  .pbtn:hover { color:var(--accent); border-color:var(--accent); }
+  /* a small button inside a line of text */
+  .pbtn { height:var(--h-small); min-width:var(--h-small); padding:0 var(--s1); text-indent:0; text-align:center; border-radius:var(--r1); color:var(--muted); font-size:11px; line-height:18px; text-shadow:none; }
+  .pbtn:hover { color:var(--accent); }
   .cardbtns { white-space:nowrap; }
-  .cardbtns .pbtn { margin-left:4px; }
+  .cardbtns .pbtn { margin-left:var(--s1); }
   #raidTimer.low { color:var(--danger); border-color:var(--danger); }
   aside { grid-column:1; grid-row:2; z-index:1200; min-height:0; display:flex; flex-direction:column; background:var(--bg); }
-  #map { grid-column:1; grid-row:2; background:#0c0e10; min-width:0; min-height:0; }
-  #tvTop { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
-  #tvTop label { display:inline-flex; gap:5px; align-items:center; white-space:nowrap; }
-  #tvTop .grp { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  #map { grid-column:1; grid-row:2; background:var(--void); min-width:0; min-height:0; }
+  #tvTop { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:center; padding:var(--s2) var(--s3); background:var(--panel); border-bottom:1px solid var(--line); }
+  #tvTop label { display:inline-flex; gap:var(--s2); align-items:center; white-space:nowrap; }
+  #tvTop .grp { display:flex; gap:var(--s2); align-items:center; flex-wrap:wrap; }
   #taskSearch { width:220px; }
   #tvBody { flex:1; min-height:0; display:flex; }
-  #traderList { flex:none; width:210px; overflow:auto; padding:8px; background:var(--panel); border-right:1px solid var(--line); }
-  .tbtn { all:unset; box-sizing:border-box; display:flex; justify-content:space-between; gap:8px; width:100%; padding:5px 8px; border-radius:6px; cursor:pointer; }
-  .tbtn:hover { background:#262c33; }
-  .tbtn.on { background:#2c333b; color:var(--accent); }
+  #traderList { flex:none; width:210px; overflow:auto; padding:var(--s2); background:var(--panel); border-right:1px solid var(--line); }
+  .tbtn { all:unset; box-sizing:border-box; display:flex; justify-content:space-between; align-items:center; gap:var(--s2); width:100%; height:var(--h); padding:0 var(--s2); border-radius:var(--r2); cursor:pointer; }
+  .tbtn:hover { background:var(--raised); }
+  .tbtn.on { background:var(--plate); color:var(--ink); font-weight:600; }
   .tbtn .n { color:var(--muted); font-size:12px; white-space:nowrap; }
-  .tbtn.sep { margin-top:8px; }
-  .tbtn.sep.line { margin-top:14px; position:relative; }
-  .tbtn.sep.line::before { content:""; position:absolute; left:4px; right:4px; top:-7px; border-top:1px solid var(--line); }
-  #taskLines { flex:1; min-width:0; overflow:auto; padding:10px 16px 40px; }
-  .tgroup { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:600; }
-  #taskLines h2 { font-size:13px; margin:0 0 8px; color:var(--muted); font-weight:600; }
-  .trow { border-left:3px solid var(--line); padding:3px 8px; margin:2px 0; max-width:900px; }
-  .trow.root { margin-top:10px; }
-  .trow.st-active { border-left-color:var(--accent); background:#1d2227; }
-  .trow.st-available { border-left-color:var(--pmc); }
+  .tbtn.on .n { color:inherit; font-weight:400; }
+  .tbtn.sep { margin-top:var(--s2); }
+  .tbtn.sep.line { margin-top:var(--s4); position:relative; }
+  .tbtn.sep.line::before { content:""; position:absolute; left:var(--s2); right:var(--s2); top:-9px; border-top:1px solid var(--line); }
+  #taskLines { flex:1; min-width:0; overflow:auto; padding:var(--s3) var(--s4) var(--s6); }
+  .tgroup { margin:var(--s4) 0 var(--s1); font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:600; }
+  #taskLines h2 { font-size:13px; margin:0 0 var(--s2); color:var(--muted); font-weight:600; }
+  .trow { border-left:2px solid var(--line); padding:var(--s1) var(--s3); margin:var(--s0) 0; max-width:900px; }
+  .trow.root { margin-top:var(--s2); }
+  .trow.st-active { border-left-color:var(--accent); background:var(--panel); }
+  .trow.st-available { border-left-color:var(--good); }
   .trow.st-done { opacity:.55; }
   .trow.st-locked .tname { color:var(--muted); }
-  .thead { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  .thead { display:flex; gap:var(--s1) var(--s2); align-items:center; flex-wrap:wrap; }
   .tname { font-weight:600; cursor:pointer; }
+  .st-done .tname { margin-left:var(--s5); }   /* no checkbox: the name stays in line with the others */
+  .tname ~ :not(a) { order:1; }   /* the wiki arrow comes directly after the name, as in the story */
+  .tmeta:empty { display:none; }
   .tname:hover { color:var(--accent); }
   .tmeta { color:var(--muted); font-size:12px; }
-  .tstat { font-size:11px; padding:0 6px; border:1px solid var(--line); border-radius:9px; color:var(--muted); white-space:nowrap; }
-  .st-active .tstat { color:var(--accent); border-color:var(--accent); }
-  .st-available .tstat { color:var(--pmc); border-color:var(--pmc); }
-  .tobj { font-size:12.5px; margin:2px 0 2px 24px; }
+  .st-active .tstat { --tag:var(--accent); }
+  .st-available .tstat { --tag:var(--good); }
+  .tobj { font-size:12.5px; margin:var(--s1) 0 var(--s1) var(--s5); }
   .tobj.done { color:var(--muted); text-decoration:line-through; }
   .tobj.done .pbtn, .tobj.done .cnt { text-decoration:none; display:inline-block; }
-  .cnt { width:52px; padding:1px 4px; margin-left:6px; background:#0f1215; color:var(--text); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:12px; }
+  input.cnt { width:52px; height:var(--h-small); padding:0 var(--s1); margin-left:var(--s1); border-radius:var(--r1); font-size:12px; }
   /* mission list: semi-transparent cards over the map; only the cards take the mouse */
-  #mission { grid-column:1; grid-row:2; z-index:1000; display:none; pointer-events:none; min-width:0; min-height:0; padding:8px; overflow:hidden; }
+  #mission { grid-column:1; grid-row:2; z-index:1000; display:none; pointer-events:none; min-width:0; min-height:0; padding:var(--s2); overflow:hidden; }
   #app.view-mission-h #mission, #app.view-mission-v #mission { display:block; }
-  #questList { display:flex; gap:6px; overflow-y:auto; scrollbar-width:thin; }
+  #questList { display:flex; gap:var(--s2); overflow-y:auto; scrollbar-width:thin; }
   /* across the top: columns packed like masonry, so a short card leaves no gap below it */
   #app.view-mission-h #mission { align-self:start; max-height:50vh; overflow-y:auto; scrollbar-width:thin; }
-  #app.view-mission-h #questList { display:block; column-width:240px; column-gap:6px; overflow:visible; }
+  #app.view-mission-h #questList { display:block; column-width:240px; column-gap:var(--s2); overflow:visible; }
   #app.view-mission-v #questList { flex-direction:column; width:290px; max-height:calc(100vh - 70px); }
   .qgroup, .qcols { display:contents; }   /* one list, unless the Layers option puts the "any map" tasks apart */
   /* apart: "any map" tasks in a second column on the right (down the side) or a second row at the bottom (across the top) */
   #app.split-list #mission { box-sizing:border-box; height:100%; max-height:none; align-self:stretch; overflow:hidden; }
   #app.split-list #questList { display:flex; width:auto; height:100%; max-height:none; overflow:visible; column-width:auto; }
-  #app.split-list .qgroup { display:flex; gap:6px; min-height:0; overflow-y:auto; scrollbar-width:thin; }
+  #app.split-list .qgroup { display:flex; gap:var(--s2); min-height:0; overflow-y:auto; scrollbar-width:thin; }
   #app.split-list.view-mission-v #questList { flex-direction:row; align-items:flex-start; }
   #app.split-list.view-mission-v .qgroup { flex-direction:column; width:290px; max-height:100%; }
   #app.split-list.view-mission-v .qg-any { margin-left:auto; }
   #app.split-list.view-mission-h #questList { flex-direction:column; }
   /* each row scrolls; inside it the cards are packed in columns, as in the single list */
   #app.split-list.view-mission-h .qgroup { display:block; flex:none; max-height:48%; }
-  #app.split-list.view-mission-h .qcols { display:block; column-width:240px; column-gap:6px; }
+  #app.split-list.view-mission-h .qcols { display:block; column-width:240px; column-gap:var(--s2); }
   #app.split-list.view-mission-h .qg-any { margin-top:auto; }
   /* the "any map" cards keep clear of the zoom buttons and the credits at the bottom right of the map */
-  #app.split-list.view-mission-h .qg-any { margin-right:44px; margin-bottom:14px; }
+  #app.split-list.view-mission-h .qg-any { margin-right:var(--s6); margin-bottom:var(--s4); }
   #app.split-list.view-mission-v .qg-any { max-height:calc(100% - 84px); }
-  .qcard { flex:none; width:250px; pointer-events:auto; background:rgba(20,23,26,.74); border:1px solid #30363dcc; border-radius:7px; padding:5px 8px; font-size:12px; line-height:1.3; text-shadow:0 0 2px #000; }
-  #app.view-mission-h .qcard { width:auto; break-inside:avoid; margin-bottom:6px; }
+  .qcard { flex:none; width:250px; pointer-events:auto; background:var(--glass); border:1px solid var(--line); border-radius:var(--r2); padding:var(--s1) var(--s2); font-size:12px; line-height:1.3; text-shadow:0 0 2px #000; }
+  #app.view-mission-h .qcard { width:auto; break-inside:avoid; margin-bottom:var(--s2); }
   #app.view-mission-v .qcard { width:auto; }
-  .qcard:hover { background:rgba(20,23,26,.95); }
-  .qcard .trader { margin-left:6px; white-space:nowrap; flex:none; }
-  .qhead .wiki { text-decoration:none; margin-left:6px; flex:none; } .qhead .wiki:hover { color:var(--accent); }
+  .qcard:hover { background:var(--bg); }
+  .qcard .trader { margin-left:var(--s2); white-space:nowrap; flex:none; }
+  .qhead .wiki { text-decoration:none; margin-left:var(--s2); flex:none; } .qhead .wiki:hover { color:var(--accent); }
   .step.elsewhere { color:var(--muted); }
   .qhead { display:flex; align-items:baseline; }   /* one line: a long task name loses its middle (fitNames) */
   .qhead .qname { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .q-tip { background:#1d2227; color:var(--text); border:1px solid var(--line); white-space:normal; width:max-content; max-width:280px; font-size:13px; padding:8px 10px; }
-  .q-tip.leaflet-tooltip-top:before { border-top-color:#1d2227; }
-  .qcard.here { border-color:#5c5a1f; }
+  .q-tip { background:var(--panel); color:var(--text); border:1px solid var(--line); white-space:normal; width:max-content; max-width:280px; font-size:13px; padding:var(--s2) var(--s3); border-radius:var(--r2); }
+  .q-tip.leaflet-tooltip-top:before { border-top-color:var(--panel); }
+  .qcard.here { border-color:color-mix(in srgb, var(--accent) 40%, transparent); }
   .qcard .qname { font-weight:600; cursor:pointer; }
   .qcard .qname:hover { color:var(--accent); }
   .qcard.collapsed .step { display:none; }   /* a collapsed card shows only its name line */
   .qcard.collapsed .qname::before { content:"▸ "; color:var(--muted); }
-  .step { margin:2px 0 0; padding-left:14px; text-indent:-14px; }
+  .step { margin:var(--s0) 0 0; padding-left:14px; text-indent:-14px; }
   .step.done { text-decoration:line-through; color:var(--muted); }
   .step-mark { display:inline-block; width:14px; text-indent:0; }
   .step-mark > div { display:inline-block; vertical-align:middle; margin:0 0 2px 2px; }
@@ -139,18 +176,18 @@
   .step-mark > .key { box-shadow:0 0 0 2px var(--q-key); }
   .step.go { cursor:pointer; } .step.go:hover { color:var(--accent); }
   .step .num { color:var(--muted); display:inline-block; width:16px; text-indent:0; }
-  .section { margin-bottom:14px; }
-  .section h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; font-weight:600; }
-  .row { display:flex; gap:8px; align-items:center; margin:3px 0; }
+  .row { display:flex; gap:var(--s2); align-items:center; margin:var(--s1) 0; }
   .muted { color:var(--muted); }
+  .small { font-size:11px; }
+  a.muted { text-decoration:none; } a.muted:hover { color:var(--accent); }
   .trader { color:var(--muted); font-weight:400; font-size:12px; }
-  .q-icon { width:16px; height:16px; background:var(--q-task); border:2px solid #000; transform:rotate(45deg); border-radius:2px; box-shadow:0 0 0 1px var(--q-task); }
+  .q-icon { width:16px; height:16px; background:var(--q-task); border:2px solid #000; transform:rotate(45deg); border-radius:var(--r1); box-shadow:0 0 0 1px var(--q-task); }
   .q-icon.tool { background:var(--q-tool); box-shadow:0 0 0 1px var(--q-tool); }
   .q-item { width:14px; height:14px; background:var(--q-item); border:2px solid #000; border-radius:50%; box-shadow:0 0 0 1px var(--q-item); }
   .q-item.stash { background:var(--q-stash); box-shadow:0 0 0 1px var(--q-stash); }
   .q-area { width:12px; height:12px; border:2px dashed var(--q-area); }   /* list mark of an area for kills */
   .q-icon.key, .q-item.key { box-shadow:0 0 0 3px var(--q-key); }   /* the step needs a key */
-  .ex-icon { display:flex; align-items:center; gap:3px; white-space:nowrap; transform:translate(-8px,-8px); pointer-events:auto; }
+  .ex-icon { display:flex; align-items:center; gap:var(--s1); white-space:nowrap; transform:translate(-8px,-8px); pointer-events:auto; }
   /* extract: arrow up and right; transit: arrow down and right */
   .ex-icon .box { width:16px; height:16px; flex:none; fill:currentColor; stroke:#000; stroke-width:1.6px; stroke-linejoin:round; paint-order:stroke; transform:rotate(-45deg); overflow:visible; }
   .ex-transit .box { transform:rotate(45deg); }
@@ -178,28 +215,35 @@
   .doc-mark path { fill:#e8e2c8; stroke:#000; stroke-width:1.5; stroke-linejoin:round; }
   .doc-mark .fold { fill:none; stroke:#6b6247; stroke-width:1.2; }
   .lock-mark.need { width:18px; height:18px; opacity:1; filter:drop-shadow(0 0 3px #f6a049); }
-  #miniExit { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:4px; padding:0 6px; opacity:0; transition:opacity .15s; }
+  #miniExit { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:var(--s1); padding:0 var(--s2); opacity:0; transition:opacity .15s; }
   #app.mini.tab-map #miniExit { display:block; }
   #app.mini.tab-map:hover #miniExit { opacity:.85; }
   /* the address /mini: no way out of the mini view, and the credit of the maps stays */
   #app.map-only.tab-map #miniExit, #app.map-only .leaflet-control-zoom { display:none; }
   #app.map-only.tab-map .leaflet-control-container { display:block !important; }
-  #miniNote { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:center; align-self:start; margin:8px; padding:4px 10px; border-radius:6px; background:#1d2227; color:var(--danger); font-size:13px; }
+  #miniNote { display:none; grid-column:1; grid-row:2; z-index:1100; justify-self:center; align-self:start; margin:var(--s2); padding:var(--s1) var(--s3); border-radius:var(--r2); background:var(--panel); color:var(--danger); font-size:13px; }
   #app.map-only #miniNote:not(:empty) { display:block; }
   .map-label { color:#ffffffb0; font-weight:600; white-space:nowrap; text-shadow:0 0 3px #000; pointer-events:none; }
-  .leaflet-container { background:#0c0e10; font:inherit; }
-  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#1d2227; color:var(--text); }
-  .leaflet-popup-content { margin:10px 12px; }
+  .leaflet-container { background:var(--void); font:inherit; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--panel); color:var(--text); border-radius:var(--r2); }
+  .leaflet-popup-content { margin:var(--s2) var(--s3); }
+  .leaflet-container .leaflet-bar { border:1px solid var(--edge); border-radius:var(--r2); overflow:hidden; background-clip:border-box; box-shadow:none; }
+  .leaflet-container .leaflet-right .leaflet-control { margin-right:var(--s2); } .leaflet-container .leaflet-bottom .leaflet-control-zoom { margin-bottom:var(--s2); }
+  .leaflet-container .leaflet-bar a { width:var(--h); height:var(--h); line-height:var(--h); background:var(--raised); color:var(--text); border-color:var(--edge); }
+  .leaflet-container .leaflet-bar a:hover { background:var(--raised-hover); }
+  .leaflet-container .leaflet-bar a.leaflet-disabled { background:var(--panel); color:var(--edge-hover); }
+  .leaflet-container .leaflet-control-attribution { margin:0; padding:0 var(--s2); background:var(--glass); color:var(--muted); } .leaflet-control-attribution a { color:var(--text); }
   .leaflet-overlay-pane svg .overlay-layer.hidden-layer { display:none; }
   .leaflet-overlay-pane svg.dim-base g.base-layer { opacity:.2; }
   .leaflet-overlay-pane svg.floor-only g { display:none; }
   .leaflet-overlay-pane svg.floor-only g.floor-shown, .leaflet-overlay-pane svg.floor-only g.floor-shown g { display:inline; }
-  #crafts { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:12px 18px 40px; }
+  #crafts { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:var(--s3) var(--s3) var(--s6); }
   #app:not(.tab-crafts) #crafts { display:none; }
-  #craftTop { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:10px; font-size:13px; }
+  #craftTop { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:center; margin-bottom:var(--s3); font-size:13px; }
+  #craftTop label { display:inline-flex; gap:var(--s2); align-items:center; }
   #craftTop .muted { font-size:12px; }
   /* station buttons look like the power switch of the hideout: a hexagon, green and lit when on, dark red when off */
-  #craftStations { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  #craftStations { display:flex; flex-wrap:wrap; gap:var(--s2); margin-bottom:var(--s3); }
   .stbtn { all:unset; cursor:pointer; width:40px; height:46px; display:block; --hex:polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
   .stbtn .hex { display:block; width:100%; height:100%; clip-path:var(--hex); background:#3a1a1a; padding:2px; box-sizing:border-box; }
   .stbtn .in { display:flex; align-items:center; justify-content:center; width:100%; height:100%; clip-path:var(--hex); background:radial-gradient(#1a0f0f, #0b0909); }
@@ -214,120 +258,116 @@
   .crafttab .stn img { width:30px; height:30px; }
   .crafttab .stn small { position:absolute; right:-6px; bottom:-3px; font-size:10px; line-height:1; color:var(--text); text-shadow:0 0 2px #000, 0 0 2px #000; font-variant-numeric:tabular-nums; }
   .crafttab { width:100%; border-collapse:collapse; font-size:13px; }
-  .crafttab th { text-align:left; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  .crafttab td { padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .crafttab th { text-align:left; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); padding:var(--s1) var(--s2); border-bottom:1px solid var(--line); white-space:nowrap; }
+  .crafttab td { padding:var(--s1) var(--s2); border-bottom:1px solid var(--line); vertical-align:top; }
   .crafttab .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .crafttab .prod { display:flex; gap:6px; align-items:center; min-width:180px; }
-  .crafttab .prod img { width:32px; height:32px; flex:none; background:#0006; border-radius:3px; }
+  .crafttab .prod { display:flex; gap:var(--s2); align-items:center; min-width:180px; }
+  .crafttab .prod img { width:32px; height:32px; flex:none; background:var(--sunk); border-radius:var(--r1); }
   .crafttab .parts { font-size:12px; color:var(--muted); }
-  .crafttab .parts div { overflow-wrap:anywhere; margin-bottom:2px; }   /* a long name goes on to the next line */
+  .crafttab .parts div { overflow-wrap:anywhere; margin-bottom:var(--s0); }   /* a long name goes on to the next line */
   .crafttab .parts .price { white-space:nowrap; }
   .crafttab .parts b { color:var(--text); font-weight:400; }
   .crafttab .src { font-size:11px; color:var(--muted); display:block; }
-  .crafttab .gain { color:var(--pmc); } .crafttab .loss { color:var(--danger); }
+  .crafttab .gain { color:var(--good); } .crafttab .loss { color:var(--danger); }
   .crafttab tr.lvlstart td { border-top:2px solid var(--line); }
-  .tab .beta { font-size:10px; margin-left:2px; color:#e0c050; text-transform:none; }
-  #story { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:12px 18px 40px; }
+  .tab .beta { font-size:10px; margin-left:var(--s0); color:var(--warn); text-transform:none; }
+  #story { grid-column:1; grid-row:2; z-index:1200; min-height:0; overflow:auto; background:var(--bg); padding:var(--s3) var(--s3) var(--s6); }
   #app:not(.tab-story) #story { display:none; }
-  #storyTop { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:10px; font-size:13px; }
+  #storyTop { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:center; margin-bottom:var(--s3); font-size:13px; }
+  #storyTop label { display:inline-flex; gap:var(--s2); align-items:center; }
   #storyTop .muted { font-size:12px; }
-  #storyBody { display:flex; gap:16px; align-items:flex-start; }
+  #storyBody { display:flex; gap:var(--s4); align-items:flex-start; }
   /* the chapter selector: a column of icon tiles, as in the game */
-  #storyNav { display:flex; flex-direction:column; gap:6px; flex:none; position:sticky; top:0; }
+  #storyNav { display:flex; flex-direction:column; gap:var(--s2); flex:none; position:sticky; top:0; }
   .ctile { all:unset; box-sizing:border-box; cursor:pointer; position:relative; width:64px; height:64px; display:flex; align-items:center; justify-content:center;
-    background:linear-gradient(#2a2a24, #1a1a17); border:1px solid #3a3a30; border-radius:3px; overflow:hidden; }
+    background:linear-gradient(#2a2a24, #1a1a17); border:1px solid #3a3a30; border-radius:var(--r1); overflow:hidden; }
   .ctile img { max-width:44px; max-height:44px; filter:grayscale(1) brightness(1.4); opacity:.75; }
   .ctile .alt { font-size:18px; font-weight:600; color:var(--muted); }
   .ctile:hover { border-color:#8a7a4a; }
   .ctile:hover img { opacity:1; }
   .ctile.on { background:linear-gradient(#a8873e, #6e5524); border-color:#d9b860; }
   .ctile.on img { filter:grayscale(1) brightness(1.8); opacity:1; }
-  .ctile .prog { position:absolute; left:0; bottom:0; height:3px; background:var(--pmc); }
-  .ctile.complete::after { content:""; position:absolute; top:0; right:0; border-style:solid; border-width:0 14px 14px 0; border-color:transparent var(--pmc) transparent transparent; }
+  .ctile .prog { position:absolute; left:0; bottom:0; height:3px; background:var(--good); }
+  .ctile.complete::after { content:""; position:absolute; top:0; right:0; border-style:solid; border-width:0 14px 14px 0; border-color:transparent var(--good) transparent transparent; }
   .ctile.nomatch { opacity:.3; }
   #storyList { flex:1; min-width:0; max-width:1100px; }
-  .chead { display:flex; align-items:flex-end; gap:14px; margin-bottom:6px; }
+  .chead { display:flex; align-items:flex-end; gap:var(--s3); margin-bottom:var(--s2); }
   .chead .t { flex:1; min-width:0; }
   .chead small { display:block; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
   .chead h2 { margin:0; font-size:26px; font-weight:400; }
-  .chead h2.complete { color:var(--pmc); }
-  .chead .bar { width:160px; height:6px; border-radius:3px; background:#0006; overflow:hidden; flex:none; margin-bottom:8px; }
-  .chead .bar i { display:block; height:100%; background:var(--pmc); }
-  .chead .scnt { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:4px; }
-  .cview .meta { color:var(--muted); font-size:12px; margin:2px 0; }
+  .chead h2.complete { color:var(--good); }
+  .chead .bar { width:160px; height:6px; border-radius:var(--r1); background:var(--sunk); box-shadow:0 0 0 1px var(--line); overflow:hidden; flex:none; margin-bottom:var(--s2); }
+  .chead .bar i { display:block; height:100%; background:var(--good); }
+  .chead .scnt { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:var(--s0); }
+  .cview .meta { color:var(--muted); font-size:12px; margin:var(--s0) 0; }
   .cview .meta b { color:var(--text); font-weight:600; }
-  .ssteps { list-style:none; margin:10px 0 0; padding:0; font-size:13px; }
-  .sstep { display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line); }
-  .sstep.kid { padding-left:52px; }
+  .ssteps { list-style:none; margin:var(--s3) 0 0; padding:0; font-size:13px; }
+  .sstep { display:flex; align-items:center; gap:var(--s2); padding:var(--s1) 0; border-top:1px solid var(--line); }
+  .sstep.kid { padding-left:56px; }   /* below the text of the main step */
   .sstep .txt { flex:1; min-width:0; }
   .sstep.done .stxt { color:var(--muted); text-decoration:line-through; }
   .sstep.failed .stxt { color:var(--danger); text-decoration:line-through; }
   .sstep.blocked { opacity:.45; }
-  .sbtn { all:unset; box-sizing:border-box; cursor:pointer; width:20px; height:20px; flex:none; display:flex; align-items:center; justify-content:center;
-    border:1.5px solid #5a5f66; border-radius:2px; color:transparent; font-size:13px; line-height:1; }
-  .sbtn:hover { border-color:var(--text); color:var(--muted); }
-  .sbtn.sdo.on { border-color:var(--pmc); color:var(--pmc); }
+  .sbtn { all:unset; box-sizing:border-box; cursor:pointer; width:var(--h-small); height:var(--h-small); flex:none; display:flex; align-items:center; justify-content:center;
+    background:var(--sunk); border:1px solid var(--edge); border-radius:var(--r1); color:var(--edge); font-size:13px; line-height:1; }
+  .sbtn:hover { border-color:var(--text); color:var(--text); }
+  .sbtn.sdo.on { border-color:var(--good); color:var(--good); }
   .sbtn.sno.on { border-color:var(--danger); color:var(--danger); }
-  .sbtn:disabled { cursor:default; opacity:.6; }
-  .sbtn.gap { visibility:hidden; }
-  .sstep .stag { font-size:11px; padding:0 6px; border:1px solid var(--line); border-radius:8px; color:var(--muted); white-space:nowrap; margin-left:4px; }
-  .sstep .stag.path { border-color:#c9a227; color:#e0c050; }
-  .sstep .stag.fail { border-color:var(--danger); color:var(--danger); }
+    .sbtn.gap { visibility:hidden; }
+  .stag { margin-left:var(--s1); }
+  .stag.path { --tag:var(--warn); } .stag.fail, .stag.must { --tag:var(--danger); } .stag.ach { --tag:var(--note); }
   .sstep .sunl { flex:none; max-width:40%; font-size:11px; color:var(--muted); text-align:right; }
   #story a.warrow { color:var(--muted); text-decoration:none; flex:none; width:14px; text-align:center; } #story a.warrow:hover { color:var(--accent); }
-  .cview .cbtns { display:flex; gap:8px; margin-top:10px; }
-  #routeBar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; font-size:13px; }
-  #routeBar button.on { border-color:var(--accent); color:var(--accent); }
+  .cview .cbtns { display:flex; gap:var(--s2); margin-top:var(--s3); }
+  #routeBar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); margin:var(--s2) 0; font-size:13px; }
+  #routeBar button.on { background:var(--plate); border-color:transparent; color:var(--ink); }
   #routeBar .muted { font-size:12px; }
-  .ssec { padding:10px 0 4px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; }
-  .snote { padding:4px 0 4px 56px; font-size:12px; color:var(--muted); font-style:italic; border-top:1px solid var(--line); }
-  .sstep .stag.ach { border-color:#3f8fd8; color:#7ab8f0; }
-  .sstep .stag.must { border-color:var(--danger); color:var(--danger); }
+  .ssec { padding:var(--s3) 0 var(--s1); font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  .snote { padding:var(--s1) 0 var(--s1) 56px; font-size:12px; color:var(--muted); font-style:italic; border-top:1px solid var(--line); }
   #app.remote .pcOnly { display:none !important; }   /* another device cannot read the old logs */
-  #layersPanel { grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:8px; width:300px; display:none;
-    background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px 10px; font-size:13px; }
+  #layersPanel { grid-column:1; grid-row:2; z-index:1100; justify-self:end; align-self:start; margin:var(--s2); width:300px; display:none;
+    background:var(--panel); border:1px solid var(--line); border-radius:var(--r2); padding:var(--s2) var(--s3); font-size:13px; }
   #app.tab-map #layersPanel.open { display:block; }
-  #layersBtn.on { border-color:var(--accent); color:var(--accent); }
-  .hint { font-size:12px; color:var(--muted); margin-top:3px; }
+  .hint { font-size:12px; color:var(--muted); margin-top:var(--s1); }
   /* the question that comes when GitHub has a newer version */
-  #updateBox { position:fixed; top:58px; right:12px; z-index:3000; width:340px; max-width:calc(100vw - 24px); background:var(--panel); border:1px solid var(--accent); border-radius:8px; padding:10px 12px; box-shadow:0 6px 24px #000a; font-size:13px; }
+  #updateBox { position:fixed; top:53px; right:var(--s2); z-index:3000; width:340px; max-width:calc(100vw - 16px); background:var(--panel); border:1px solid var(--accent); border-radius:var(--r2); padding:var(--s3); box-shadow:0 6px 24px #000a; font-size:13px; }
   #updateBox[hidden] { display:none; }
-  #updateBox .msg { color:var(--muted); margin:4px 0 8px; overflow-wrap:anywhere; }
+  #updateBox .msg { color:var(--muted); margin:var(--s1) 0 var(--s3); overflow-wrap:anywhere; }
   #updateBox .row { justify-content:flex-end; margin:0; }
-  .ok { color:var(--pmc); } .bad { color:var(--danger); }
-  details summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:6px; }
+  .ok { color:var(--good); } .bad { color:var(--danger); }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:var(--s2); }
   /* a phone: the tabs that are not open show only their icon, and lists go below each other */
   @media (max-width:700px) {
     #app { grid-template-columns:minmax(0, 1fr); }
-    header { padding:6px 8px; gap:6px 8px; }
+    :root { --h:36px; --h-small:28px; }   /* a finger needs more room */
+    header { padding:var(--s2); }
     header h1 { display:none; }
     #brand { flex:1 1 100%; } #tabs { flex:1; margin-right:0; }
-    .tab { flex:1; justify-content:center; height:38px; padding:0 14px 0 8px; margin-right:-8px; font-size:0; }
+    .tab { flex:1; justify-content:center; padding:0 14px 0 var(--s2); margin-right:-8px; font-size:0; }
     .tab.on { flex:2; font-size:13px; }
     .tab svg { width:18px; height:18px; }
     .tab .beta { display:none; }
-    #maptools { flex:1 1 100%; gap:6px; }
+    #maptools { flex:1 1 100%; }
     #maptools select { flex:1 1 90px; min-width:0; }
-    #maptools button { padding:5px 7px; }
     .floorbtn { margin-left:0; } .toolsep { display:none; }
     header #info, header.two-rows #info { order:5; flex:0 1 auto; min-width:0; max-width:100%; justify-content:flex-start; }
     header #status, header.two-rows #status { order:6; flex:1 1 90px; }
     #tvBody, #storyBody { flex-direction:column; }
-    #traderList { width:auto; display:flex; overflow-x:auto; padding:6px 8px; border-right:0; border-bottom:1px solid var(--line); }
+    #traderList { width:auto; display:flex; overflow-x:auto; padding:var(--s2); border-right:0; border-bottom:1px solid var(--line); }
     #traderList .tbtn { width:auto; flex:none; }
     .tbtn.sep, .tbtn.sep.line { margin-top:0; } .tbtn.sep.line::before { display:none; }
-    #taskLines { padding:8px 8px 40px; }
-    .tobj { margin-left:10px; }
-    #tvTop { padding:6px 8px; gap:6px 10px; }
+    #taskLines { padding:var(--s2) var(--s2) var(--s6); }
+    .tobj { margin-left:var(--s2); }
+    #tvTop { padding:var(--s2); }
     #taskSearch { flex:1 1 150px; width:auto; }
-    #storyBody { align-items:stretch; gap:8px; }
+    #storyBody { align-items:stretch; gap:var(--s2); }
     #storyNav { position:static; flex-direction:row; overflow-x:auto; }
     .ctile { width:48px; height:48px; flex:none; }
-    #story, #crafts { padding-left:10px; padding-right:10px; }
+    #story, #crafts { padding-left:var(--s2); padding-right:var(--s2); }
     #crafts { overflow-x:auto; }
     #app.view-mission-h #mission { max-height:30vh; }
     #app.view-mission-v #questList { width:min(290px, 60vw); }
-    #miniExit { opacity:.85; padding:6px 12px; }   /* a finger does not hover */
+    #miniExit { opacity:.85; padding:0 var(--s3); }   /* a finger does not hover */
   }
 </style>
 </head>
@@ -479,8 +519,8 @@ function layoutHeader() {
   h.classList.remove("two-rows");
   h.style.setProperty("--brand-w", $("brand").offsetWidth + "px");
   const timer = $("raidTimer").offsetWidth, note = $("writesNote").offsetWidth ? $("writesNote").scrollWidth : 0;   // the note may be cut: its full width
-  const info = timer + note + (timer && note ? 10 : 0);
-  const need = $("brand").offsetWidth + tools + STATUS_MIN + info + 30 + 24; // the gaps and the side padding
+  const info = timer + note + (timer && note ? 8 : 0);
+  const need = $("brand").offsetWidth + tools + STATUS_MIN + info + 24 + 24; // the gaps and the side padding
   h.classList.toggle("two-rows", tools > 0 && need > h.clientWidth);
 }
 window.addEventListener("resize", layoutHeader);
@@ -1106,7 +1146,7 @@ function taskRow({ task, depth, root }, available, withTrader) {
   const open = st === "active" ? !S.tvToggled.has(task.id) : S.tvToggled.has(task.id);
   const row = document.createElement("div");
   row.className = `trow st-${st}` + (root ? " root" : "");
-  row.style.marginLeft = `${depth * 22}px`;
+  row.style.marginLeft = `${depth * 24}px`;
   const maps = taskMaps(task).map((m) => m.displayName).join(" / ");
   const waits = st !== "locked" ? [] : (task.taskRequirements || []).map((r) => S.tasksById.get(ref(r.task))).filter((x) => x && !S.finished?.has(x.id)).slice(0, 2).map(taskName);
   const keyWhere = { mapIds: taskMaps(task).flatMap((mc) => [...mc.ids]) };
@@ -1115,7 +1155,7 @@ function taskRow({ task, depth, root }, available, withTrader) {
   const label = { done: "completed", active: "in progress", available: "available", locked: "locked" }[st];
   row.innerHTML = `<div class="thead">${st === "done" ? "" : `<input type="checkbox" ${st === "active" ? "checked" : ""} title="I have this task in the game">`}
     <span class="tname" title="Show or hide the steps">${esc(taskName(task))}</span><span class="tstat">${label}</span><span class="tmeta"${keys ? ` title="Keys: ${esc(keyText(task.neededKeys, { ...keyWhere, full: true }))}"` : ""}>${esc(meta)}</span>
-    <a href="${esc(task.wikiLink || "#")}" target="_blank" rel="noopener" title="Wiki" class="muted" style="text-decoration:none">↗</a></div>`;
+    <a href="${esc(task.wikiLink || "#")}" target="_blank" rel="noopener" title="Wiki" class="muted">↗</a></div>`;
   const head = row.querySelector(".thead");
   row.querySelector("input")?.addEventListener("change", (e) => setSelected(task.id, e.target.checked));
   row.querySelector(".tname").addEventListener("click", () => { S.tvToggled.has(task.id) ? S.tvToggled.delete(task.id) : S.tvToggled.add(task.id); renderTaskView(); });
@@ -1790,7 +1830,7 @@ function drawLocks() {
     const lm = L.marker(pos(lock.position), { icon, zIndexOffset: needed ? 400 : 300, opacity: offFloor ? 0.5 : 1, keyboard: false });
     floorOnClick(lm, lock.position);
     lm.bindTooltip(`<div class="keynote">🔑 ${esc(itemShort(key, "Unknown key"))}</div><div class="muted">${esc(itemName(key, ""))}</div>`
-        + `<div class="muted" style="font-size:11px">${lock.lockType === "trunk" ? "Car trunk" : "Door"}${needed ? " · a ticked task needs this key" : ""} · ${esc(floorName)}</div>`,
+        + `<div class="muted small">${lock.lockType === "trunk" ? "Car trunk" : "Door"}${needed ? " · a ticked task needs this key" : ""} · ${esc(floorName)}</div>`,
         { direction: "top", offset: [0, -4], opacity: 1, className: "q-tip" })
       .addTo(S.layers.locks);
   }
@@ -1819,7 +1859,7 @@ function drawDocs() {
     const dm = L.marker(pos(loot.position), { icon, zIndexOffset: 350, opacity: offFloor ? 0.45 : 1, keyboard: false });
     floorOnClick(dm, loot.position);
     dm.bindTooltip(`<div class="keynote">📄 ${docs.map((id) => esc(itemName(id, BP_DOCS[id]))).join("<br>")}</div>`
-        + `<div class="muted" style="font-size:11px">Battle pass document spawn · ${esc(floorName)}</div>`,
+        + `<div class="muted small">Battle pass document spawn · ${esc(floorName)}</div>`,
         { direction: "top", offset: [0, -4], opacity: 1, className: "q-tip" })
       .addTo(S.layers.docs);
   }
@@ -1846,7 +1886,7 @@ function drawQuestMarkers() {
         const tip = `<b>${esc(it.name)}</b> <span class="muted">· ${esc(it.trader)}</span><div style="margin-top:4px">${esc(o.text)}${cnt}</div>` +
           (p.kind === "item" ? `<div class="muted">Possible task item location</div>` : "") +
           (keys ? `<div class="keynote">🔑 ${esc(keys)} <span class="muted">(${esc(keyText(o.obj.requiredKeys, { on: S.current, full: true }))})</span></div>` : "") +
-          `<div class="muted" style="font-size:11px">${esc(floorName)} · elevation ${p.pos.y?.toFixed?.(1) ?? "?"}</div>`;
+          `<div class="muted small">${esc(floorName)} · elevation ${p.pos.y?.toFixed?.(1) ?? "?"}</div>`;
         if (kind === "area") {
           // dashed outline; a wide transparent line on top of it shows the tooltip, so the inside of the area stays free
           const op = offFloor ? 0.4 : 1, fill = offFloor ? 0.03 : 0.08;
@@ -2418,14 +2458,14 @@ function onUpdate(st) {
   const ask = st.state === "available" && S.updateDismissed !== st.remote;
   if (ask) {
     box.innerHTML = `<b>A new version of Raid Task Map is available.</b><div class="msg">${esc(st.message || "")}</div>
-      <div class="row"><button type="button" id="updLater">Not now</button><button type="button" id="updNow">Update</button></div>`;
+      <div class="row"><button type="button" id="updLater">Not now</button><button type="button" class="main" id="updNow">Update</button></div>`;
     $("updLater").onclick = () => { S.updateDismissed = st.remote; onUpdate(st); };
     $("updNow").onclick = () => { S.updateAsked = true; postJSON("/api/update/apply", {}); };
   } else if (st.state === "updating") {
     box.innerHTML = `<b>Updating…</b><div class="msg">Downloading the new version from GitHub.</div>`;
   } else if (st.state === "updated") {
     box.innerHTML = `<b>The update is installed.</b><div class="msg">Start the app again to use the new version.</div>
-      <div class="row"><button type="button" id="updLater">Later</button><button type="button" id="updRestart">Restart now</button></div>`;
+      <div class="row"><button type="button" id="updLater">Later</button><button type="button" class="main" id="updRestart">Restart now</button></div>`;
     $("updLater").onclick = () => { box.hidden = true; };
     $("updRestart").onclick = restartApp;
   } else if (st.state === "error" && S.updateAsked) {

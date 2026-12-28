@@ -1,0 +1,108 @@
+/// The design system of the window: docs/design.md. The page has the same values at the top of index.html,
+/// and a test compares them.
+namespace raidmap
+
+// surfaces, from low to high: a field is cut into the page, a button stands on it
+const SUNK: u32 = 0x0f1215
+const GROUND: u32 = 0x14171a
+const PANEL: u32 = 0x1d2227
+const RAISED: u32 = 0x272d33
+const RAISED_HOVER: u32 = 0x323a41
+// edges: LINE = parts of one surface, EDGE = something you can use, EDGE_HOVER = the pointer is on it
+const LINE: u32 = 0x30363d
+const EDGE: u32 = 0x434c55
+const EDGE_HOVER: u32 = 0x6b7580
+const TEXT: u32 = 0xe6e6e6
+const MUTED: u32 = 0x9aa4ad
+const INK: u32 = 0x101214
+// meaning: ACCENT = on or yours, PLATE = you are here
+const ACCENT: u32 = 0xe5e200
+const GOOD: u32 = 0x00e599
+const WARN: u32 = 0xe0c050
+const DANGER: u32 = 0xff6b6b
+const PLATE: u32 = 0xd5d9dc
+// space: steps of 4, and 2 inside small things
+const S0: f32 = 2.0
+const S1: f32 = 4.0
+const S2: f32 = 8.0
+const S3: f32 = 12.0
+const S4: f32 = 16.0
+const S5: f32 = 24.0
+// corners: marks, then controls and panels
+const R1: f32 = 2.0
+const R2: f32 = 4.0
+/// The height of each control, and of each row with one.
+const H: f32 = 28.0
+
+fn paint_of(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// What a button is for.
+@derive(Eq, Show, Copy)
+enum Role {
+    /// The usual next step; one in a box.
+    Main
+    Plain
+    /// It stops or removes something.
+    Risk
+    /// A place: the open one is a light plate.
+    Tab
+    Here
+}
+
+/// A button. It stands on its surface, and has the same height as a field.
+fn button(mut v: ui.View<Msg>, key: str, label: str, role: Role, move msg: Msg) {
+    let (bg, over, ink, edge) = match role {
+        .Main => (paint_of(ACCENT), paint_of(0xf5f233), paint_of(INK), paint_of(ACCENT))
+        .Plain => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(TEXT), paint_of(EDGE))
+        .Risk => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(DANGER), paint_of(DANGER))
+        .Tab => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(TEXT), paint_of(RAISED))
+        .Here => (paint_of(PLATE), paint_of(PLATE), paint_of(INK), paint_of(PLATE))
+    }
+    let id = v.scope_id().child(key)
+    let look = v.style(ui.Style {
+        font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center), pad: ui.Insets.xy(10.0, S1), radius: R2, focus_for: id
+        bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), border_w: 1.0, border: .Some(edge)
+        hover_border: .Some(if role is .Plain { paint_of(EDGE_HOVER) } else { edge })
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: H }, look, move msg)
+}
+
+/// A field. It is cut into its surface.
+fn field(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, ink: u32, send: |move ui.FieldChange| -> Msg) {
+    let id = v.scope_id().child(key)
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(S2, S0), radius: R2, focus_for: id, bg: .Some(paint_of(SUNK)), color: .Some(paint_of(ink))
+        border_w: 1.0, border: .Some(paint_of(LINE)), hover_border: .Some(paint_of(EDGE_HOVER))
+    })
+    v.text_field(key, label, f, .{ style: look, h: .Fixed { pt: H } }, |move c| send(move c))
+}
+
+/// A box for things that belong together.
+fn plate(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(paint_of(PANEL)), radius: R2, border_w: 1.0, border: .Some(paint_of(LINE)), pad: ui.Insets.all(S3) })
+}
+
+/// A question over the page. Esc and a click outside send `close`. The one of the library has its own color and corners.
+fn question(mut v: ui.View<Msg>, key: str, open: bool, title: str, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    if !open { return }
+    v.stack(key, ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.56)) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("backdrop", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }), w: .Fill, h: .Fill })
+        v.on_click(close.clone())
+        v.decorative()
+        v.col("center", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed { pt: 0.0 }, .Fill)
+            v.row("middle", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fill, .Fixed { pt: 0.0 })
+                let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(paint_of(PANEL)), border_w: 1.0, border: .Some(paint_of(EDGE)), radius: R2, pad: ui.Insets.all(S4) })
+                v.col("panel", ui.Box { style: look, w: .Fixed { pt: 420.0 }, h: .Hug, gap: S3 }) { mut v =>
+                    v.describe_dialog()
+                    v.key(.Escape, ui.Mods {}, close.clone())
+                    v.text("title", title, v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(paint_of(TEXT)) }))
+                    body(mut v)
+                }
+                v.spacer("right", .Fill, .Fixed { pt: 0.0 })
+            }
+            v.spacer("bottom", .Fixed { pt: 0.0 }, .Fill)
+        }
+    }
+}

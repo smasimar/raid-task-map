@@ -1011,5 +1011,14 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(w3.localStorage.getItem("tqm.tab") === JSON.stringify("crafts"), "/mini does not change what the full page keeps");
   assert(!miniErrors.length, "no page errors on /mini " + miniErrors.join());
   w3.close();
+
+  // the design system (docs/design.md): the page and the window have the same values, and the page uses only them
+  const styles = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  const pageHas = Object.fromEntries([...styles.matchAll(/--([a-z0-9-]+):\s*#?([0-9a-f.]+)(?:px)?;/g)].reverse().map((m) => [m[1], m[2]]));   // reversed: the phone values come last in the file
+  const windowHas = [...fs.readFileSync(`${APP}/blood/app/design.blood`, "utf8").matchAll(/^const ([A-Z0-9_]+): \w+ = (?:0x)?([0-9a-f.]+)/gm)].map((m) => [m[1].toLowerCase().replace("_", "-"), m[2].replace(/\.0$/, "")]);
+  const differ = windowHas.filter(([k, v]) => k !== "plate" && v !== pageHas[k === "ground" ? "bg" : k]);
+  assert(windowHas.length > 20 && !differ.length, "the window and the page have the same design values " + differ.join(" "));
+  const stray = [...styles.matchAll(/border-radius:(?!var|50%)[^;}]+|(?:padding|margin|gap):[^;}]*\b(?:3|5|6|7|9|10|12|18|24)px[^;}]*/g)].map((m) => m[0]);
+  assert(!stray.length, "corners and space come from the design values " + stray.join(" | "));
   process.exit();
 })();

@@ -20,4 +20,6 @@
 - Ending routes: the [Story Endings flowchart](https://escapefromtarkov.fandom.com/wiki/Endings)
   by Callsign_Smokey (Kay08x), version 1.7.6. `story_routes.json` describes its routes in
   text; the image is not in this repository.
+- Font of tabs and titles: [Chakra Petch](https://github.com/m4rc1e/Chakra-Petch), under the
+  [SIL Open Font License](../licenses/ChakraPetch-OFL.txt). `index.html` contains its Latin letters.
 - Map library: [Leaflet](https://leafletjs.com) (BSD 2-Clause), loaded from unpkg.com.

@@ -6,7 +6,8 @@
 2. Gets the packages and builds the program with "blood build app --release", in a new store.
 3. Marks it as a window program, so that Windows opens no console with it. Blood 0.0.22 has no
    setting for this: it is one number in the header of the file.
-4. Joins the licenses of Blood and its libraries, which are part of the program, in NOTICES.txt.
+4. Joins the licenses of Blood, its libraries and the title font, which are part of the program, in
+   NOTICES.txt.
 
 The version is VERSION in app/update.blood. Make a GitHub release with the tag "v" + VERSION and
 both files, with their names. The program finds the release and checks the file with the SHA-256 that
@@ -46,6 +47,7 @@ def notices() -> str:
              "The program contains parts of Blood and its libraries, with the licenses below.\n"]
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
         parts.append(f"{'=' * 78}\n{name}\n{'=' * 78}\n\n" + (home / name).read_text(encoding="utf-8"))
+    parts.append(f"{'=' * 78}\nChakra Petch, the font of tabs and titles\n{'=' * 78}\n\n" + (HERE.parent / "licenses" / "ChakraPetch-OFL.txt").read_text(encoding="utf-8"))
     return "\n".join(parts)
 
 

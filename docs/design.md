@@ -59,8 +59,12 @@ gold tiles of the story chapters.
 | `t4` | 15 px | Titles and large values |
 | `t5` | 26 px | The name of the open chapter |
 
-Tabs and titles use Bahnschrift, a narrow font that comes with Windows and looks like the font of the game. All
-other text uses the font of the system. A device without Bahnschrift shows a similar font or the system font.
+Tabs and titles use Chakra Petch SemiBold: square letters with cut corners, similar to the font of the game. All
+other text uses the font of the system.
+
+The font is inside `index.html`, so all devices show it and no other site is asked for it. The window takes it from
+there and saves it as `cache/titles.ttf`. It has only Latin letters; `pyftsubset` of fontTools made it from the file in
+the [Google Fonts repository](https://github.com/google/fonts/tree/main/ofl/chakrapetch).
 
 ## Icons
 

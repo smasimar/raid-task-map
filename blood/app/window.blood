@@ -321,7 +321,7 @@ priv fn about_page(mut v: ui.View<Msg>) {
     v.col("aboutbox", ui.Box { gap: S2, style: plate(mut v) }) { mut v =>
         hint(mut v, "a", "Raid Task Map $VERSION is free software under the GNU General Public License, version 3. It comes with no warranty.")
         hint(mut v, "b", "Maps: tarkov.dev and their authors (Shebuka and others), CC BY-NC-SA 4.0. Their license does not allow commercial use or use in cheat software. Game data: the tarkov.dev API. Task progress: TarkovTracker.org.")
-        hint(mut v, "c", "Game log reading is ported from TarkovMonitor (GPL-3.0). Map library: Leaflet (BSD 2-Clause). Made with the Blood language and its libraries (MIT).")
+        hint(mut v, "c", "Game log reading is ported from TarkovMonitor (GPL-3.0). Map library: Leaflet (BSD 2-Clause). Title font: Chakra Petch (SIL OFL). Made with the Blood language and its libraries (MIT).")
         for half in 0..2u64 {
             v.row("web$half", ui.Box { gap: S2 }) { mut v =>
                 for i in half * 4..half * 4 + 4 { button(mut v, "w$i", LINKS[i].0, .Plain, .Page(LINKS[i].1.clone())) }
@@ -352,13 +352,26 @@ priv fn in_field(w: ui.Scene<Msg>) -> bool {
     id == page.child("ttbox").child("token") || id == page.child("dirs").child("shots") || id == page.child("dirs").child("logs")
 }
 
+/// The path of the title font. It is a part of the page; the ui library needs it as a file.
+priv fn title_font() -> str needs { std.sys.Fs } {
+    let path = "cache/titles.ttf"
+    let start = "data:font/ttf;base64,"
+    let _: Option<()> = try {
+        let rest = DATA_PAGE[DATA_PAGE.find(start)? + start.len()..]
+        let font = std.enc.base64_decode_vec(bytes(rest[..rest.find("\"")?]), std.enc.Base64.Standard)?
+        std.sys.Fs.make_dir_all("cache")?
+        std.sys.Fs.write_atomic(path, font)?
+    }
+    path
+}
+
 /// Shows the window until it is closed or the program must stop.
 pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.Channel<Chore>, notes: std.sync.Channel<Noted>)
     needs { ui.WindowHost, Win, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { NoFile }
 {
     let sh = ui.Window.open(WIDTH, HEIGHT, "Raid Task Map", .Dark, .Standard { min_w_pt: 520.0, min_h_pt: 360.0 })
     if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
-    if !sh.font(TITLES, "Bahnschrift SemiCondensed", ui.FACE_MEDIUM) { let _ = sh.font(TITLES, "Bahnschrift", ui.FACE_MEDIUM) }
+    if !sh.font(TITLES, title_font(), ui.FACE_SEMIBOLD) { let _ = sh.font(TITLES, "Bahnschrift", ui.FACE_MEDIUM) }
     let p = Panel.new(look(desk))
     let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })

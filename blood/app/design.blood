@@ -35,7 +35,7 @@ const R2: f32 = 4.0
 const T2: f32 = 12.0
 const T3: f32 = 13.0
 const T4: f32 = 15.0
-/// The narrow font of tabs and titles. Without Bahnschrift, the library uses its own font.
+/// The font of tabs and titles: Chakra Petch, which run_window loads.
 const TITLES: u8 = 16
 /// The height of each control, and of each row with one.
 const H: f32 = 28.0

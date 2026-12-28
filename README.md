@@ -31,6 +31,8 @@ app at your own risk.**
 4. Optional: create an API token on tarkovtracker.org (Settings → API Tokens) and paste it on the
    **Settings** tab of the app window.
 
+<img src="docs/screenshots/app-window.webp" width="520" alt="The app window: connections and activity on the Status tab">
+
 ## More
 
 - [User Guide](docs/guide.md): map markers, phone or laptop, crafts, story

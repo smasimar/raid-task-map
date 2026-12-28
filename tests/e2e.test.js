@@ -530,6 +530,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   w.__es.onmessage({ data: JSON.stringify({ type: "config" }) });
   await sleep(100);
   assert(w.eval("canWrite()"), "a change in the window of the app reaches the page");
+  const lines = [...d.querySelectorAll("#questList .step, .tobj")].filter((x) => x.querySelector(".pbtn"));
+  const single = lines.filter((x) => x.querySelectorAll(".pbtn, input").length === 1);
+  assert(single.length && single.every((x) => /^\S+$/.test(x.querySelector(".lastword")?.textContent.trim() || "") && x.querySelector(".lastword .pbtn")), "a single button stays with the last word of its step");
+  assert(lines.length > single.length && lines.every((x) => single.includes(x) || !x.querySelector(".lastword")), "a group of buttons can go to a new line");
   d.getElementById("tabTasks").click();
   sbtn("check").click();
   await sleep(30);

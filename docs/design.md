@@ -48,6 +48,8 @@ gold tiles of the story chapters.
   pointer is on it.
 - Corners: 2 px (`r1`) for marks such as checkboxes and tags, 4 px (`r2`) for controls and boxes.
 - Controls are 28 px high (`h`), and 20 px (`h-small`) inside a line of text. On a phone they are 36 and 28 px.
+- A single button at the end of a text stays on one line with the last word. A group of buttons, or a count with
+  buttons, can go to a new line.
 
 ## Text
 

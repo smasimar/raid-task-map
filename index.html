@@ -86,7 +86,7 @@
   /* a small button inside a line of text */
   .pbtn { height:var(--h-small); min-width:var(--h-small); padding:0 var(--s1); text-indent:0; text-align:center; border-radius:var(--r1); color:var(--muted); font-size:var(--t1); line-height:18px; text-shadow:none; }
   .pbtn:hover { color:var(--accent); }
-  .cardbtns { white-space:nowrap; }
+  .cardbtns, .lastword { white-space:nowrap; }
   .cardbtns .pbtn { padding:0; margin-left:var(--s1); }
   #raidTimer.low { color:var(--danger); border-color:var(--danger); }
   aside { grid-column:1; grid-row:2; z-index:1200; min-height:0; display:flex; flex-direction:column; background:var(--bg); }
@@ -1023,6 +1023,17 @@ function progressButtons(obj) {
   add("check", "Step done", { state: "completed", ...(total ? { count: total } : {}) });
   return box;
 }
+// Puts the controls at the end of the text of a step. A single button stays on one line with the last word;
+// a group (a count, or − + and a check) can go to a new line.
+function addControls(line, box) {
+  if (box.childNodes.length !== 1) return line.appendChild(box);
+  const words = line.lastChild.nodeType === 3 ? line.lastChild : line.lastChild.lastChild; // a key note has its own element
+  const word = words.splitText(words.data.trimEnd().lastIndexOf(" ") + 1);
+  const end = document.createElement("span");
+  end.className = "lastword";
+  word.replaceWith(end);
+  end.append(word, box);
+}
 // Small buttons for one step on a mission card (Map tab): − and + for a counted step, a check for done.
 // Only when progress can be sent; a done step is not on the card.
 function cardButtons(obj) {
@@ -1211,7 +1222,7 @@ function taskRow({ task, depth, root }, available, withTrader) {
     const od = document.createElement("div");
     od.className = "tobj" + (done ? " done" : "");
     od.innerHTML = `• ${esc(stepText(obj))}${obj.optional ? ' <span class="muted">(optional)</span>' : ""}${keyNote(obj.requiredKeys, { mapIds: obj.maps || [] })}`;
-    if (st !== "done") od.appendChild(progressButtons(obj));
+    if (st !== "done") addControls(od, progressButtons(obj));
     row.appendChild(od);
   }
   return row;
@@ -1456,7 +1467,7 @@ function missionCard(task, here) {
     st.className = "step" + (go ? " go" : "") + (elsewhere ? " elsewhere" : "");
     const mark = go ? `<span class="step-mark"><div class="${markerClass(obj, mo.positions[0].kind, keyText(obj.requiredKeys, { on: S.current }), !!mo.positions[0].outline?.length)}"></div></span>` : stepIcon(obj);
     st.innerHTML = `${mark}${esc(stepText(obj))}${obj.optional ? ' <span class="muted">(optional)</span>' : ""}${cnt}${keyNote(obj.requiredKeys, here ? { on: S.current } : { mapIds: obj.maps || [] })}`;
-    st.appendChild(cardButtons(obj));
+    addControls(st, cardButtons(obj));
     if (go) st.addEventListener("click", () => focusPos(mo.positions[0].pos, `${task.id}:${obj.id}:0`));
     card.appendChild(st);
   }

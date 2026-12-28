@@ -2,7 +2,7 @@
 
 The window (`blood/app`) and the page (`index.html`) use the same values. They are at the top of
 `index.html` and in `blood/app/design.blood`. A test in `tests/e2e.test.js` compares the two files, and
-fails when the page has a corner or a space that is not in the lists below.
+fails when the page has a corner, a space or a text size that is not in the lists below.
 
 The rules come from *The Design of Everyday Things*. The look comes from the menus of the game: dark
 surfaces, small corners, thin edges and a light plate for the open tab.
@@ -49,7 +49,24 @@ gold tiles of the story chapters.
 - Corners: 2 px (`r1`) for marks such as checkboxes and tags, 4 px (`r2`) for controls and boxes.
 - Controls are 28 px high (`h`), and 20 px (`h-small`) inside a line of text. On a phone they are 36 and 28 px.
 
-## Not in the system yet
+## Text
 
-- Text has ten sizes on the page and six in the window.
-- Icons are a mix of drawings, text characters and one emoji.
+| Name | Size | Use |
+|---|---|---|
+| `t1` | 11 px | Tags, small buttons, table heads |
+| `t2` | 12 px | Notes and details; buttons in the window |
+| `t3` | 13 px | Text and controls |
+| `t4` | 15 px | Titles and large values |
+| `t5` | 26 px | The name of the open chapter |
+
+Tabs and titles use Bahnschrift, a narrow font that comes with Windows and looks like the font of the game. All
+other text uses the font of the system. A device without Bahnschrift shows a similar font or the system font.
+
+## Icons
+
+- The page has one set, drawn with lines of one width on 16 x 16. It is at the start of the body of `index.html`.
+  `ico("wiki")` gives an icon as HTML.
+- Do not use text characters or emoji as icons. They look different on each device.
+- An icon has the color of its text. The key is orange, as on the map.
+- A button with only an icon has a `title`.
+- An arrow before a name shows that a click opens or closes the steps.

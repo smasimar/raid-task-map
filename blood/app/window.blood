@@ -6,11 +6,11 @@ priv const WIDTH: f32 = 760.0
 priv const HEIGHT: f32 = 596.0
 
 priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
-    v.text(key, text, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: S1, right: 0.0, bottom: 0.0 } }))
+    v.text(key, text, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(T4, TITLES), pad: ui.Insets { left: 0.0, top: S1, right: 0.0, bottom: 0.0 } }))
 }
 
 priv fn inked(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color) {
-    v.text(key, text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR) }))
+    v.text(key, text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(T2, ui.FACE_REGULAR) }))
 }
 
 priv fn hint(mut v: ui.View<Msg>, key: str, text: str) { inked(mut v, key, text, paint_of(MUTED)) }
@@ -36,7 +36,7 @@ pub fn draw(p: Panel, mut v: ui.View<Msg>) {
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         page(p, mut v)
         question(mut v, "leave", p.leaving, "The game is running", .Stay) { mut v =>
-            v.text("t", "If you close the app, the map stops following your raid and your tasks.", v.style(ui.Style { color: .Some(paint_of(MUTED)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
+            v.text("t", "If you close the app, the map stops following your raid and your tasks.", v.style(ui.Style { color: .Some(paint_of(MUTED)), font: ui.Font.sized(T3, ui.FACE_REGULAR) }))
             v.row("b", ui.Box { gap: S2, align: .Center }) { mut v =>
                 v.space()
                 button(mut v, "stay", "Keep open", .Main, .Stay)
@@ -157,7 +157,7 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
         if modes.len() > 1 {
             v.row("mode", ui.Box { gap: S2, align: .Center }) { mut v =>
                 hint(mut v, "l", "Game mode")
-                for i in 0..modes.len() { button(mut v, "m$i", mode_name(modes[i]), if modes[i] == p.draft.mode { .Here } else { .Plain }, .PickMode(i)) }
+                for i in 0..modes.len() { button(mut v, "m$i", mode_name(modes[i]), if modes[i] == p.draft.mode { .Picked } else { .Plain }, .PickMode(i)) }
                 hint(mut v, "h", "While the game runs, its own mode is used.")
             }
         }
@@ -231,7 +231,7 @@ priv fn settings_page(p: Panel, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn address_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }) }
+priv fn address_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(T4, ui.FACE_MEDIUM) }) }
 
 /// An address to type on another device.
 priv fn shared(mut v: ui.View<Msg>, name: str, address: str) {
@@ -249,7 +249,7 @@ priv fn patch_notes(p: Panel, mut v: ui.View<Msg>) {
     for i in 0..n.notes.len() {
         let r = n.notes[i]
         let mark = if r.version == VERSION { "  (installed)" } else if later_version(r.version, VERSION) { "  (new)" } else { "" }
-        v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+        v.text("n$i", "${r.date}  ${r.title}$mark", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(T3, ui.FACE_MEDIUM) }))
         if !r.notes.is_empty() { hint(mut v, "b$i", r.notes) }
     }
 }
@@ -257,7 +257,7 @@ priv fn patch_notes(p: Panel, mut v: ui.View<Msg>) {
 priv fn stat_card(mut v: ui.View<Msg>, key: str, name: str, value: str) {
     v.col(key, ui.Box { gap: S0, style: plate(mut v) }) { mut v =>
         hint(mut v, "k", name)
-        v.text("v", value, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) }))
+        v.text("v", value, v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(T4, ui.FACE_MEDIUM) }))
     }
 }
 
@@ -291,7 +291,7 @@ priv fn status_page(p: Panel, mut v: ui.View<Msg>) {
         }
     }
     v.row("act", ui.Box { gap: S2, align: .Center, pad: ui.Insets { left: 0.0, top: S1, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.text("h", "Activity", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+        v.text("h", "Activity", v.style(ui.Style { color: .Some(paint_of(TEXT)), font: ui.Font.sized(T4, TITLES) }))
         v.space()
         button(mut v, "copy", "Copy", .Plain, .CopyActivity)
         button(mut v, "logs", "Open logs folder", .Plain, .OpenLogs)
@@ -358,6 +358,7 @@ pub fn run_window(desk: std.sync.Shared<std.sync.Mutex<Core>>, chores: std.sync.
 {
     let sh = ui.Window.open(WIDTH, HEIGHT, "Raid Task Map", .Dark, .Standard { min_w_pt: 520.0, min_h_pt: 360.0 })
     if !sh.is_open() { fail NoFile { why: "cannot open a window" } }
+    if !sh.font(TITLES, "Bahnschrift SemiCondensed", ui.FACE_MEDIUM) { let _ = sh.font(TITLES, "Bahnschrift", ui.FACE_MEDIUM) }
     let p = Panel.new(look(desk))
     let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })

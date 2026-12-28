@@ -8,6 +8,8 @@ const leafletJs = fs.readFileSync(require.resolve("leaflet/dist/leaflet.js"), "u
 html = html.replace(/<link rel="stylesheet" href="https:\/\/unpkg[^>]+>/, "").replace(/<script src="https:\/\/unpkg[^>]+><\/script>/, `<script>${leafletJs}</script>`);
 const mapsCfg = JSON.parse(fs.readFileSync(`${APP}/maps.json`, "utf8"));
 
+// the icons in an element, for example "check"
+const icons = (el) => [...el.querySelectorAll(".ico use")].map((u) => u.getAttribute("href").slice(3)).join(" ");
 const CUST = "56f40101d2720b2a4d8b45d6", WOODS = "5704e3c2d2720bac5b8b4567", PRAPOR = "54cb50c76803fa8b248b4571", JAEGER = "5c0647fdd443bc2504c2d371";
 const task = (id, o) => ({ id, name: `${id} name`, trader: PRAPOR, minPlayerLevel: 1, taskRequirements: [], traderRequirements: [], objectives: [], failConditions: [], finishRewards: { traderUnlock: [] }, factionName: "Any", normalizedName: id, wikiLink: "https://wiki/" + id, ...o });
 const tasks = {
@@ -202,7 +204,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(d.querySelectorAll(".ex-icon").length > 0 && [...d.querySelectorAll(".ex-icon:not(.ex-lever)")].every((x) => x.querySelector("svg.box path")), "extracts and transits are arrows");
   // the power lever of an extract shows with it; other switches do not show
   const levers = [...d.querySelectorAll(".ex-lever")];
-  assert(levers.map((x) => x.textContent).join() === "⚡Bunker Power Switch", "the lever of an extract shows, with its name");
+  assert(levers.map((x) => x.textContent).join() === "Bunker Power Switch" && levers[0].querySelector("svg.box"), "the lever of an extract shows, with its name");
   assert(w.eval('extractNeeds({ name: "EXFIL_Bunker" }, "Bunker Hermetic Door").join()') === "power lever on", "the extract needs the lever");
   assert(w.eval('extractNeeds({ name: "E8_yard" }, "Courtyard").join()') === "open in some raids only (about 40%; a green flare shows it)", "Courtyard is open in some raids only");
   assert(w.eval('extractNeeds({ name: "ex_customs_pmc_gasstation" }, "Old Gas Station").join()') === "open in some raids only (about 50%; a green flare shows it)", "Old Gas Station is open in some raids only");
@@ -372,10 +374,10 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(w.eval("S.floorIndex") === -1, "a click on a ground-level task marker goes back to the ground level");
   w.eval(`showFloor(${floorBefore})`);
   // − / + / ✓ on a mission card step, only when progress can be sent
-  const cardBtns = (o) => w.eval(`[...cardButtons(${o}).querySelectorAll("button")].map((b) => b.textContent).join("")`);
+  const cardBtns = (o) => icons(w.eval(`cardButtons(${o})`));
   w.eval("S.cfgSaved = S.cfg; S.cfg = { ...S.cfg, hasToken: true, writeTT: true, canWrite: true }");
   w.eval("S.objDone.set('cb1', { id: 'cb1', count: 2 })");
-  assert(cardBtns('{ id: "cb1", count: 5 }') === "−+✓" && cardBtns('{ id: "cb0", count: 5 }') === "+✓" && cardBtns('{ id: "cb2", count: 1 }') === "✓", "counted steps get − and +, every step gets ✓");
+  assert(cardBtns('{ id: "cb1", count: 5 }') === "minus plus check" && cardBtns('{ id: "cb0", count: 5 }') === "plus check" && cardBtns('{ id: "cb2", count: 1 }') === "check", "counted steps get − and +, every step gets ✓");
   w.eval("S.objDone.delete('cb1'); S.cfg = S.cfgSaved");
   assert(w.eval("canWrite()") || cardBtns('{ id: "cb2" }') === "", "no buttons when progress cannot be sent");
   // keys that a task needs
@@ -398,7 +400,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   })()`);
   assert(stale === JSON.stringify([[CUST], [CUST], [], 2, [["k206"]], [{ map: CUST, keys: ["k206"] }]]), "a step that names Customs keeps only its Customs location and loses the Woods key; a step that names no map is not changed");
   pick("Prapor");
-  assert([...d.querySelectorAll(".trow")].find((r) => r.querySelector(".tname").textContent === "Checking").querySelector(".tmeta").textContent.includes("🔑 Dorm 206"), "the task line shows the key that the task needs");
+  assert([...d.querySelectorAll(".trow")].find((r) => r.querySelector(".tname").textContent === "Checking").querySelector(".tmeta").innerHTML.includes('#i-key"></use></svg> Dorm 206'), "the task line shows the key that the task needs");
   assert([...d.querySelectorAll(".trow")].find((r) => r.querySelector(".tname").textContent === "Checking").querySelector(".tmeta").title .startsWith("Keys: Dorm room 206 key"), "the full key name shows on hover");
   pick("My tasks");
 
@@ -468,9 +470,9 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   // two tabs; on the Map tab the view button moves the mission list
   d.getElementById("tabMap").click();
   assert(app.classList.contains("tab-map") && !app.classList.contains("tab-tasks") && d.getElementById("tabMap").classList.contains("on"), "the Map tab shows the map");
-  assert(app.classList.contains("view-mission-h") && vb.textContent === "List ↔", "mission list across the top");
+  assert(app.classList.contains("view-mission-h") && icons(vb) === "rows", "mission list across the top");
   vb.click(); assert(app.classList.contains("view-mission-v") && !app.classList.contains("view-mission-h"), "mission list down the side");
-  vb.click(); assert(app.classList.contains("view-mission-off") && !app.classList.contains("view-mission-v") && vb.textContent === "List ✕", "third choice: no mission list");
+  vb.click(); assert(app.classList.contains("view-mission-off") && !app.classList.contains("view-mission-v") && icons(vb) === "hidden", "third choice: no mission list");
   assert(w.getComputedStyle(d.getElementById("mission")).display === "none", "the hidden list takes no room on the map");
   vb.click(); assert(app.classList.contains("view-mission-h"), "and across the top again");
   vb.click();
@@ -520,8 +522,8 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(d.querySelectorAll("#questList .pbtn, #questList input").length === 0, "the mission list on the map has no progress controls");
   pick("My tasks");
   const step = () => [...rowOf("Debut").querySelectorAll(".tobj")].find((x) => x.textContent.includes("Kill 5 Scavs"));
-  const sbtn = (label) => [...step().querySelectorAll(".pbtn")].find((b) => b.textContent === label);
-  sbtn("✓").click();
+  const sbtn = (label) => [...step().querySelectorAll(".pbtn")].find((b) => icons(b) === label);
+  sbtn("check").click();
   assert(progressPosts.length === 0 && d.getElementById("status").textContent.includes("Send task progress to TarkovTracker"), "with sending off, a click explains the setting");
   assert(text("#questList .step").some((x) => x.includes("Kill 5 Scavs") && x.includes("3/5")), "and the count stays");
   Object.assign(routes["/api/config"], { writeTT: true, canWrite: true });
@@ -529,12 +531,12 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   await sleep(100);
   assert(w.eval("canWrite()"), "a change in the window of the app reaches the page");
   d.getElementById("tabTasks").click();
-  sbtn("✓").click();
+  sbtn("check").click();
   await sleep(30);
   assert(text("#questList .step").every((x) => !x.includes("Kill 5 Scavs")), "a done step leaves the mission list");
   assert(JSON.stringify(progressPosts) === JSON.stringify([["/api/progress/objective", { id: "o1", state: "completed", count: 5 }]]), "the click goes to the helper");
   // undo the done step, then type a count
-  const undo = [...step().querySelectorAll(".pbtn")].find((b) => b.textContent === "↺");
+  const undo = [...step().querySelectorAll(".pbtn")].find((b) => icons(b) === "undo");
   assert(undo && step().classList.contains("done"), "a done step in the Tasks view has an undo button");
   undo.click();
   await sleep(30);
@@ -546,7 +548,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(JSON.stringify(progressPosts.at(-1)) === JSON.stringify(["/api/progress/objective", { id: "o1", count: 3, state: "uncompleted" }]), "a typed count goes to the helper as one change");
   assert(step().querySelector("input.cnt").value === "3" && text("#questList .step").some((x) => x.includes("3/5")), "the typed count shows in both views");
   w.confirm = () => true;
-  [...rowOf("Debut").querySelectorAll(".thead .pbtn")].find((b) => b.textContent === "✓ task").click();
+  [...rowOf("Debut").querySelectorAll(".thead .pbtn")].find((b) => b.textContent.trim() === "task").click();
   assert(JSON.stringify(progressPosts.at(-1)) === JSON.stringify(["/api/progress/task", { id: "debut", state: "completed" }]), "✓ task marks the quest as completed");
   // the level: typed by hand, sent to the helper, and used for the task states at once
   const lvl = d.getElementById("levelInput");
@@ -838,15 +840,15 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert([...d.querySelectorAll("#tabs .tab")].map((b) => b.textContent).join() === "Storyβ,Tasks,Map,Crafts", "the tabs are in order, Story first, with a beta mark");
   assert(app.dataset.tab === "story" && tiles().map((t) => t.dataset.chap).join() === "tour,skies" && tiles()[0].classList.contains("on")
     && tiles()[0].querySelector("img").getAttribute("src") === "https://tarkovtracker.org/img/storyline/tour.webp", "a tile with an icon for each chapter; the first is selected");
-  assert(head().querySelector("h2").textContent === "Tour ↗" && head().querySelector("a.warrow").getAttribute("href") === W + "Tour", "the chapter name has a wiki arrow");
+  assert(head().querySelector("h2").textContent.trim() === "Tour" && head().querySelector("a.warrow").getAttribute("href") === W + "Tour", "the chapter name has a wiki arrow");
   assert(head().querySelector(".scnt").textContent === "1/3", "a tutorial step is done; an optional step does not count");
   const steps = () => [...d.querySelectorAll("#storyList .sstep")];
   assert(steps().map((li) => li.querySelector(".stxt").textContent).join("|") === "Escape Ground Zero|Hand over cash to Therapist|Collect the cash|Talk to Ragman"
     && steps()[2].classList.contains("kid"), "an optional step is under its parent");
   assert(steps().map((li) => li.querySelector("a.warrow").getAttribute("href")).join() === [W + "Tour#Escape", W + "Tour#Cash", W + "Tour#Cash", W + "Tour"].join()
-    && steps().every((li) => li.lastElementChild.matches("a.warrow") && li.querySelector("a.warrow").textContent === "↗" && li.querySelector("a.warrow").target === "_blank"),
+    && steps().every((li) => li.lastElementChild.matches("a.warrow") && icons(li.querySelector("a.warrow")) === "wiki" && li.querySelector("a.warrow").target === "_blank"),
     "each step ends with a ↗ to its wiki section in a new window");
-  assert(!d.querySelector("#storyList input[type=checkbox]") && steps()[1].querySelector("[data-done]").textContent === "✓" && steps()[1].querySelector("[data-fail]").textContent === "✕",
+  assert(!d.querySelector("#storyList input[type=checkbox]") && icons(steps()[1].querySelector("[data-done]")) === "check" && icons(steps()[1].querySelector("[data-fail]")) === "cross",
     "each step has a ✓ and a ✕ button, no checkbox");
   assert(steps()[0].querySelector("[data-done]").disabled && steps()[0].querySelector("[data-done]").classList.contains("on") && !steps()[0].querySelector("[data-fail]"),
     "the tutorial step is done and cannot change");
@@ -899,7 +901,7 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   assert(!storyFailed.regular.length, "clear all marks also removes the failed marks");
   // ending routes: a chapter with routes has a button for each route
   const rbtn = (id) => d.querySelector(`#routeBar [data-route="${id}"]`);
-  assert(!d.getElementById("routeBar") === false && rbtn("all").classList.contains("on") && rbtn("one").textContent === "One" && d.getElementById("routeBar").textContent.includes("Endings chart ↗ by Someone, version 1.0"),
+  assert(!d.getElementById("routeBar") === false && rbtn("all").classList.contains("on") && rbtn("one").textContent === "One" && d.getElementById("routeBar").textContent.includes("Endings chart  by Someone, version 1.0"),
     "a chapter with routes shows the route buttons and the source of the routes");
   pickChap("tour");
   assert(!d.getElementById("routeBar"), "a chapter with no routes has no route buttons");
@@ -1016,9 +1018,11 @@ const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) pro
   const styles = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
   const pageHas = Object.fromEntries([...styles.matchAll(/--([a-z0-9-]+):\s*#?([0-9a-f.]+)(?:px)?;/g)].reverse().map((m) => [m[1], m[2]]));   // reversed: the phone values come last in the file
   const windowHas = [...fs.readFileSync(`${APP}/blood/app/design.blood`, "utf8").matchAll(/^const ([A-Z0-9_]+): \w+ = (?:0x)?([0-9a-f.]+)/gm)].map((m) => [m[1].toLowerCase().replace("_", "-"), m[2].replace(/\.0$/, "")]);
-  const differ = windowHas.filter(([k, v]) => k !== "plate" && v !== pageHas[k === "ground" ? "bg" : k]);
+  const differ = windowHas.filter(([k, v]) => k !== "plate" && k !== "titles" && v !== pageHas[k === "ground" ? "bg" : k]);
   assert(windowHas.length > 20 && !differ.length, "the window and the page have the same design values " + differ.join(" "));
   const stray = [...styles.matchAll(/border-radius:(?!var|50%)[^;}]+|(?:padding|margin|gap):[^;}]*\b(?:3|5|6|7|9|10|12|18|24)px[^;}]*/g)].map((m) => m[0]);
+  const used = new Set([...html.matchAll(/ico\("(\w+)"\)|#i-(\w+)"/g)].map((m) => m[1] || m[2])), drawn = new Set([...html.matchAll(/id="i-(\w+)"/g)].map((m) => m[1]));
+  assert([...used].every((n) => drawn.has(n)) && !/font-size:\d*[1-9]/.test(styles) && !/[\u2190-\u21ff\u2700-\u27bf\u{1f300}-\u{1faff}]/u.test(html), "each icon is drawn, and the text sizes are design values");
   assert(!stray.length, "corners and space come from the design values " + stray.join(" | "));
   process.exit();
 })();

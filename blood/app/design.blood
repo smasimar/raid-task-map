@@ -31,6 +31,12 @@ const S5: f32 = 24.0
 // corners: marks, then controls and panels
 const R1: f32 = 2.0
 const R2: f32 = 4.0
+// text: notes and buttons, text, titles
+const T2: f32 = 12.0
+const T3: f32 = 13.0
+const T4: f32 = 15.0
+/// The narrow font of tabs and titles. Without Bahnschrift, the library uses its own font.
+const TITLES: u8 = 16
 /// The height of each control, and of each row with one.
 const H: f32 = 28.0
 
@@ -47,6 +53,8 @@ enum Role {
     /// A place: the open one is a light plate.
     Tab
     Here
+    /// The chosen one of a few choices.
+    Picked
 }
 
 /// A button. It stands on its surface, and has the same height as a field.
@@ -56,11 +64,11 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, role: Role, move msg: Msg) 
         .Plain => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(TEXT), paint_of(EDGE))
         .Risk => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(DANGER), paint_of(DANGER))
         .Tab => (paint_of(RAISED), paint_of(RAISED_HOVER), paint_of(TEXT), paint_of(RAISED))
-        .Here => (paint_of(PLATE), paint_of(PLATE), paint_of(INK), paint_of(PLATE))
+        .Here | .Picked => (paint_of(PLATE), paint_of(PLATE), paint_of(INK), paint_of(PLATE))
     }
     let id = v.scope_id().child(key)
     let look = v.style(ui.Style {
-        font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center), pad: ui.Insets.xy(10.0, S1), radius: R2, focus_for: id
+        font: if role is .Tab || role is .Here { ui.Font.aligned(T3, TITLES, .Center) } else { ui.Font.aligned(T2, ui.FACE_MEDIUM, .Center) }, pad: ui.Insets.xy(10.0, S1), radius: R2, focus_for: id
         bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), border_w: 1.0, border: .Some(edge)
         hover_border: .Some(if role is .Plain { paint_of(EDGE_HOVER) } else { edge })
     })
@@ -97,7 +105,7 @@ fn question(mut v: ui.View<Msg>, key: str, open: bool, title: str, move close: M
                 v.col("panel", ui.Box { style: look, w: .Fixed { pt: 420.0 }, h: .Hug, gap: S3 }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, close.clone())
-                    v.text("title", title, v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(paint_of(TEXT)) }))
+                    v.text("title", title, v.style(ui.Style { font: ui.Font.sized(T4, TITLES), color: .Some(paint_of(TEXT)) }))
                     body(mut v)
                 }
                 v.spacer("right", .Fill, .Fixed { pt: 0.0 })

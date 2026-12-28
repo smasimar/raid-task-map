@@ -5,8 +5,8 @@ extracts and your position on a map.
 
 [![Map tab on Shoreline, Map tab on Streets of Tarkov, and Tasks tab](docs/screenshots/overview.webp)](docs/screenshots)
 
-Full size: [Shoreline](docs/screenshots/map-shoreline.png) ·
-[Streets of Tarkov](docs/screenshots/map-streets.webp) · [Tasks tab](docs/screenshots/tasks.png)
+Full size: [Shoreline](docs/screenshots/map-shoreline.webp) ·
+[Streets of Tarkov](docs/screenshots/map-streets.webp) · [Tasks tab](docs/screenshots/tasks.webp)
 
 - Task locations, extracts and floors for each map
 - Your position on the map when you take a screenshot in a raid
